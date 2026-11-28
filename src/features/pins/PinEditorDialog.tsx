@@ -69,6 +69,7 @@ import {
   saveMediaItem,
 } from '../../platform/indexeddb/mediaVault';
 import { useNativeModalDialog } from '../../platform/ui/dialogUtils';
+import { useMobileKeyboardOpen } from '../../platform/ui/useMobileKeyboardOpen';
 import {
   HAIR_LOOK_PRESETS,
   HEIGHT_OPTIONS,
@@ -177,6 +178,7 @@ export function PinEditorDialog({
   };
 
   useNativeModalDialog(dialogRef, open, handleDialogClose, true);
+  const isKeyboardOpen = useMobileKeyboardOpen();
 
   // Header & Identity (Section 1)
   const [avatarEmoji, setAvatarEmoji] = useState('👩');
@@ -649,20 +651,24 @@ export function PinEditorDialog({
       closedby="any"
       aria-labelledby="pin-editor-title"
       data-testid="pin-editor-dialog"
-      className="dd-dialog open:flex flex-col h-[min(90dvh,calc(var(--dd-visual-vh,100dvh)-1rem))] max-h-[min(92dvh,calc(var(--dd-visual-vh,100dvh)-1rem))] w-[calc(100vw-1rem)] max-w-2xl overflow-hidden overflow-x-hidden overscroll-x-none touch-manipulation sm:h-auto sm:max-h-[min(88dvh,calc(var(--dd-visual-vh,100dvh)-2rem))]"
+      className={`dd-dialog open:flex flex-col w-[calc(100vw-1rem)] max-w-2xl overflow-hidden overflow-x-hidden overscroll-x-none touch-manipulation sm:h-auto sm:max-h-[min(88dvh,calc(var(--dd-visual-vh,100dvh)-2rem))] ${
+        isKeyboardOpen
+          ? 'h-[calc(var(--dd-visual-vh,100dvh)-0.5rem)] max-h-[calc(var(--dd-visual-vh,100dvh)-0.5rem)]'
+          : 'h-[min(90dvh,calc(var(--dd-visual-vh,100dvh)-1rem))] max-h-[min(92dvh,calc(var(--dd-visual-vh,100dvh)-1rem))]'
+      }`}
     >
       {open && (
         <>
-          {/* Top Header & Live Preview Strip */}
+          {/* Compact Pinned Top Header (avatar, chronological badge, title, close) */}
       <header
         data-testid="pin-editor-header"
-        className="flex shrink-0 items-center justify-between gap-3 border-b border-white/15 bg-black px-4 py-3.5 sm:px-5 sm:py-4"
+        className="flex shrink-0 items-center justify-between gap-3 border-b border-white/15 bg-black px-4 py-3 sm:px-5 sm:py-3.5"
       >
         <div className="flex min-w-0 items-center gap-3">
           {/* 1. Live Emoji Avatar Box (first uploaded image thumbnail or selected emoji fallback) */}
           <div
             data-testid="pin-live-avatar"
-            className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-[#111111] text-2xl shadow-inner"
+            className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-[#111111] text-xl shadow-inner sm:h-11 sm:w-11 sm:text-2xl"
           >
             {firstImageThumbnail ? (
               <img
@@ -691,12 +697,6 @@ export function PinEditorDialog({
                   : t('pinEditor.newTitle')}
               </h1>
             </div>
-            {/* 3. Dynamic Subtitle adapting her / his / their pronouns */}
-            <p data-testid="pin-editor-subtitle" className="mt-0.5 text-xs text-neutral-400">
-              {initialPin
-                ? t('pinEditor.subtitleEdit', { pronoun: pronouns.possessive })
-                : t('pinEditor.subtitleNew', { pronoun: pronouns.possessive })}
-            </p>
           </div>
         </div>
 
@@ -717,8 +717,14 @@ export function PinEditorDialog({
       >
         <div
           data-testid="pin-editor-scroll-body"
-          className="dd-dialog-body min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto overscroll-x-none overscroll-y-contain touch-pan-y bg-black px-4 py-4 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:flex-auto sm:space-y-6 sm:px-5"
+          className="dd-dialog-body min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-x-none overscroll-y-contain touch-pan-y bg-black px-4 py-3.5 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:flex-auto sm:space-y-6 sm:px-5 sm:py-4"
         >
+          {/* Dynamic Subtitle scrolls naturally inside the form body rather than staying pinned in header */}
+          <p data-testid="pin-editor-subtitle" className="text-xs leading-relaxed text-neutral-400">
+            {initialPin
+              ? t('pinEditor.subtitleEdit', { pronoun: pronouns.possessive })
+              : t('pinEditor.subtitleNew', { pronoun: pronouns.possessive })}
+          </p>
           {/* ==============================================================
               SECTION 1: Identity & Appearance
              ============================================================== */}
@@ -1873,11 +1879,15 @@ export function PinEditorDialog({
         </div>
 
         {/* ==============================================================
-            FOOTER ACTION BAR
+            FOOTER ACTION BAR (hidden while mobile keyboard is open to maximize scroll area)
            ============================================================== */}
         <footer
           data-testid="pin-editor-footer"
-          className="flex shrink-0 items-center justify-between gap-2 border-t border-white/15 bg-black px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5"
+          data-keyboard-hidden={isKeyboardOpen ? 'true' : 'false'}
+          aria-hidden={isKeyboardOpen || undefined}
+          className={`shrink-0 items-center justify-between gap-2 border-t border-white/15 bg-black px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5 ${
+            isKeyboardOpen ? 'hidden' : 'flex'
+          }`}
         >
           {initialPin && onDelete ? (
             <button

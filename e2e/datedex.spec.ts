@@ -97,6 +97,13 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(editorFooter.getByRole('button', { name: 'Cancel' })).toBeVisible();
     await expect(editorFooter.getByRole('button', { name: 'Save #1' })).toBeVisible();
 
+    // Subtitle lives inside the scrollable body (NOT pinned in header) and scrolls out of view naturally
+    await expect(editorHeader.getByTestId('pin-editor-subtitle')).toHaveCount(0);
+    const editorSubtitle = editorScrollBody.getByTestId('pin-editor-subtitle');
+    await expect(editorSubtitle).toBeVisible();
+    const subtitleInitialBox = await editorSubtitle.boundingBox();
+    expect(subtitleInitialBox).not.toBeNull();
+
     // Verify smooth single-container vertical scroll properties, ZERO horizontal overflow,
     // >= 16px mobile form inputs (preventing iOS Safari auto-zoom), full scrollability to lower
     // sections, pinned header/footer stability, and drag-dismiss safety on mobile
@@ -148,11 +155,14 @@ test.describe('Datédex Mobile PWA E2E', () => {
     expect(scrollMetrics.scrollTopAfterBottom).toBeGreaterThan(300);
 
     // Lower sections (Section 5 & Section 6) are reachable above the pinned footer, while header/footer stay pinned
+    // and the subtitle scrolls up out of view above the header bottom edge
     const section6Box = await page.getByTestId('pin-section-6').boundingBox();
+    const subtitleAfterScrollBox = await editorSubtitle.boundingBox();
     const headerBoxAfterScroll = await editorHeader.boundingBox();
     const footerBoxAfterScroll = await editorFooter.boundingBox();
     expect(section6Box).not.toBeNull();
     expect(section6Box?.y ?? 9999).toBeLessThan(footerBoxAfterScroll?.y ?? 0);
+    expect(subtitleAfterScrollBox?.y ?? 9999).toBeLessThan(subtitleInitialBox?.y ?? 0);
     expect(Math.abs((headerBoxAfterScroll?.y ?? 0) - (headerBox?.y ?? 0))).toBeLessThanOrEqual(2);
     expect(Math.abs((footerBoxAfterScroll?.y ?? 0) - (footerBox?.y ?? 0))).toBeLessThanOrEqual(2);
 
@@ -165,10 +175,23 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await page.mouse.up();
     await expect(editorDialog).toBeVisible();
 
-    // Scroll back to top for filling Section 1–5 fields
+    // Scroll back to top and simulate mobile on-screen keyboard opening (viewport shrinks 844 -> 480)
     await editorScrollBody.evaluate((el) => {
       el.scrollTop = 0;
     });
+    await page.getByLabel('Name *').focus();
+    await page.setViewportSize({ width: 390, height: 480 });
+    await expect(editorFooter).toBeHidden();
+    await expect(floatingDock).toBeHidden();
+    await expect(addBtn).toBeHidden();
+    const keyboardOpenScrollBox = await editorScrollBody.boundingBox();
+    expect(keyboardOpenScrollBox?.height ?? 0).toBeGreaterThanOrEqual(320);
+
+    // Dismissing the mobile keyboard restores the modal action footer, floating dock, and '+' button
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(editorFooter).toBeVisible();
+    await expect(floatingDock).toBeVisible();
+    await expect(addBtn).toBeVisible();
 
     await expect(page.getByTestId('pin-section-2').getByRole('searchbox')).toHaveCount(0);
     await expect(page.getByTestId('zero-cloud-badge')).toContainText(
@@ -284,6 +307,15 @@ test.describe('Datédex Mobile PWA E2E', () => {
     expect(pokedexLayoutMetrics.docOverflow).toBeLessThanOrEqual(1);
     expect(pokedexLayoutMetrics.dashboardOverflow).toBeLessThanOrEqual(1);
     expect(pokedexLayoutMetrics.minFontSizePx).toBeGreaterThanOrEqual(16);
+
+    // Opening mobile keyboard on Pokédex search hides floating dock and '+' button, then restores on close
+    await page.getByRole('searchbox', { name: 'Search Pokédex' }).focus();
+    await page.setViewportSize({ width: 390, height: 480 });
+    await expect(floatingDock).toBeHidden();
+    await expect(addBtn).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(floatingDock).toBeVisible();
+    await expect(addBtn).toBeVisible();
 
     const pokedexCards = page.getByTestId('pokedex-cards');
     await expect(pokedexCards).toContainText('Julia Vance');

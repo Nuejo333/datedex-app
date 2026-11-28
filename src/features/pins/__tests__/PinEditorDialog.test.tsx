@@ -8,7 +8,7 @@
  * 3. Conditional `"Which Friend Introduced You?"` input when `How We Met` is `Friends`.
  * 4. `Save #N` vs `Save Changes` footer labels and Private Local Media Vault storage (`saveMediaItem`).
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DecryptedPin } from '../../../domain/models/pin';
@@ -129,6 +129,17 @@ describe('PinEditorDialog', () => {
     ).toBe(true);
     expect(
       Boolean(scrollBody.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+
+    // Subtitle lives inside the scrollable form body above Section 1 (NOT pinned in the header)
+    expect(within(header).queryByTestId('pin-editor-subtitle')).not.toBeInTheDocument();
+    const subtitle = within(scrollBody).getByTestId('pin-editor-subtitle');
+    expect(subtitle).toBeInTheDocument();
+    expect(
+      Boolean(
+        subtitle.compareDocumentPosition(screen.getByTestId('pin-section-1')) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
     ).toBe(true);
 
     // Section 3 and modal chrome follow the pure-black, white, and red theme (no amber/slate accents)
@@ -525,5 +536,64 @@ describe('PinEditorDialog', () => {
     fireEvent(dialog, makePointer('pointermove', 4, 240, 2));
     fireEvent(dialog, makePointer('pointerup', 4, 240, 2));
     expect(closeSpy).not.toHaveBeenCalled();
+  });
+
+  it('hides the bottom action footer while the mobile keyboard is open and restores it when dismissed', () => {
+    const vvListeners = new Set<() => void>();
+    const mockVV = {
+      width: 390,
+      height: 844,
+      addEventListener: vi.fn((event: string, cb: () => void) => {
+        if (event === 'resize') vvListeners.add(cb);
+      }),
+      removeEventListener: vi.fn((event: string, cb: () => void) => {
+        if (event === 'resize') vvListeners.delete(cb);
+      }),
+    };
+    const origVV = globalThis.visualViewport;
+    const origInnerW = globalThis.innerWidth;
+    const origInnerH = globalThis.innerHeight;
+    Object.defineProperty(globalThis, 'visualViewport', { configurable: true, value: mockVV });
+    Object.defineProperty(globalThis, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(globalThis, 'innerHeight', { configurable: true, value: 844 });
+
+    try {
+      render(
+        <LanguageProvider initialLocale="en">
+          <PinEditorDialog
+            open
+            initialPin={null}
+            droppedCoordinate={null}
+            nextEntryNumber={1}
+            onClose={vi.fn()}
+            onSave={vi.fn().mockResolvedValue(undefined)}
+          />
+        </LanguageProvider>,
+      );
+
+      const footer = screen.getByTestId('pin-editor-footer');
+      expect(footer).toHaveAttribute('data-keyboard-hidden', 'false');
+      expect(footer.className).toContain('flex');
+
+      // Mobile keyboard opens (visualViewport shrinks to 480px) -> footer hides to maximize scroll space
+      act(() => {
+        mockVV.height = 480;
+        for (const cb of vvListeners) cb();
+      });
+      expect(footer).toHaveAttribute('data-keyboard-hidden', 'true');
+      expect(footer.className).toContain('hidden');
+
+      // Mobile keyboard closes (visualViewport restores to 844px) -> footer restores smoothly
+      act(() => {
+        mockVV.height = 844;
+        for (const cb of vvListeners) cb();
+      });
+      expect(footer).toHaveAttribute('data-keyboard-hidden', 'false');
+      expect(footer.className).toContain('flex');
+    } finally {
+      Object.defineProperty(globalThis, 'visualViewport', { configurable: true, value: origVV });
+      Object.defineProperty(globalThis, 'innerWidth', { configurable: true, value: origInnerW });
+      Object.defineProperty(globalThis, 'innerHeight', { configurable: true, value: origInnerH });
+    }
   });
 });

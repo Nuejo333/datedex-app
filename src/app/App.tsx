@@ -56,6 +56,7 @@ import {
   syncEncryptedPinsWithCloud,
   syncProfileToCloud,
 } from '../platform/supabase/sync';
+import { useMobileKeyboardOpen } from '../platform/ui/useMobileKeyboardOpen';
 const DatedexMap = lazy(() =>
   import('../features/map/components/DatedexMap').then((mod) => ({ default: mod.DatedexMap })),
 );
@@ -102,6 +103,7 @@ function AppShell(): React.JSX.Element {
   const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<SubscriptionSummary | null>(null);
   const [affiliates, setAffiliates] = useState<AffiliateOffer[]>([]);
+  const isKeyboardOpen = useMobileKeyboardOpen();
 
   const supabaseConfigured = isSupabaseConfigured();
   const isPro = isProSubscriptionActive(subscription);
@@ -664,7 +666,11 @@ function AppShell(): React.JSX.Element {
         )}
       </div>
 
-      <main className="mx-auto w-full max-w-2xl space-y-4 overflow-x-clip px-4 pt-4 pb-28">
+      <main
+        className={`mx-auto w-full max-w-2xl space-y-4 overflow-x-clip px-4 pt-4 ${
+          isKeyboardOpen ? 'pb-[calc(2rem+env(safe-area-inset-bottom,0px))]' : 'pb-28'
+        }`}
+      >
 
         {activeTab === 'pokedex' && (
           <>
@@ -748,26 +754,35 @@ function AppShell(): React.JSX.Element {
         )}
       </main>
 
-      {/* One-handed Floating Add Button on bottom-left (cleared above floating dock) */}
+      {/* One-handed Floating Add Button on bottom-left (hidden while mobile keyboard is open) */}
       <button
         type="button"
         data-testid="floating-add-button"
+        data-keyboard-hidden={isKeyboardOpen ? 'true' : 'false'}
         aria-label={t('app.logNewConnectionAria')}
+        aria-hidden={isKeyboardOpen || undefined}
+        tabIndex={isKeyboardOpen ? -1 : undefined}
         onClick={() => {
           setEditingPin(null);
           setDroppedCoord(null);
           setEditorOpen(true);
         }}
-        className="fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.75rem)] left-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-red-600 text-white shadow-xl shadow-red-600/30 ring-1 ring-white/15 transition hover:scale-105 hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        className={`fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.75rem)] left-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-red-600 text-white shadow-xl shadow-red-600/30 ring-1 ring-white/15 transition-all duration-150 hover:scale-105 hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+          isKeyboardOpen ? 'pointer-events-none invisible translate-y-4 opacity-0' : 'visible opacity-100'
+        }`}
       >
         <Plus className="h-6 w-6" aria-hidden="true" />
       </button>
 
-      {/* Floating Monochrome Pill Bottom Navigation Dock */}
+      {/* Floating Monochrome Pill Bottom Navigation Dock (hidden while mobile keyboard is open) */}
       <nav
         aria-label={t('app.primaryNavAria')}
         data-testid="floating-dock"
-        className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-30 -translate-x-1/2 rounded-full border border-white/15 bg-[#080808]/90 p-1.5 shadow-2xl shadow-black/80 ring-1 ring-white/5 backdrop-blur-xl"
+        data-keyboard-hidden={isKeyboardOpen ? 'true' : 'false'}
+        aria-hidden={isKeyboardOpen || undefined}
+        className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-30 -translate-x-1/2 rounded-full border border-white/15 bg-[#080808]/90 p-1.5 shadow-2xl shadow-black/80 ring-1 ring-white/5 backdrop-blur-xl transition-all duration-150 ${
+          isKeyboardOpen ? 'pointer-events-none invisible translate-y-4 opacity-0' : 'visible opacity-100'
+        }`}
       >
         <div className="flex items-center gap-1">
           {navItems.map((item) => {
@@ -777,6 +792,7 @@ function AppShell(): React.JSX.Element {
               <button
                 key={item.id}
                 type="button"
+                tabIndex={isKeyboardOpen ? -1 : undefined}
                 onClick={() => setActiveTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`inline-flex min-w-[78px] flex-col items-center justify-center gap-0.5 rounded-full px-3.5 py-1.5 text-[11px] font-medium transition ${
