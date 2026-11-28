@@ -69,6 +69,7 @@ import {
   saveMediaItem,
 } from '../../platform/indexeddb/mediaVault';
 import { useNativeModalDialog } from '../../platform/ui/dialogUtils';
+import { useAutoCenterFocusedField } from '../../platform/ui/useAutoCenterFocusedField';
 import { useMobileKeyboardOpen } from '../../platform/ui/useMobileKeyboardOpen';
 import {
   HAIR_LOOK_PRESETS,
@@ -161,6 +162,7 @@ export function PinEditorDialog({
 }: PinEditorDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const emojiPanelId = useId();
@@ -179,6 +181,7 @@ export function PinEditorDialog({
 
   useNativeModalDialog(dialogRef, open, handleDialogClose, true);
   const isKeyboardOpen = useMobileKeyboardOpen();
+  useAutoCenterFocusedField(scrollBodyRef, open);
 
   // Header & Identity (Section 1)
   const [avatarEmoji, setAvatarEmoji] = useState('👩');
@@ -716,8 +719,13 @@ export function PinEditorDialog({
         className="flex min-h-0 flex-1 flex-col overflow-hidden overflow-x-hidden bg-black sm:flex-auto"
       >
         <div
+          ref={scrollBodyRef}
           data-testid="pin-editor-scroll-body"
-          className="dd-dialog-body min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-x-none overscroll-y-contain touch-pan-y bg-black px-4 py-3.5 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:flex-auto sm:space-y-6 sm:px-5 sm:py-4"
+          className={`dd-dialog-body min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-x-none overscroll-y-contain touch-pan-y bg-black px-4 py-3.5 sm:flex-auto sm:space-y-6 sm:px-5 sm:py-4 ${
+            isKeyboardOpen
+              ? 'pb-[calc(10rem+env(safe-area-inset-bottom,0px))]'
+              : 'pb-[calc(10rem+env(safe-area-inset-bottom,0px))] sm:pb-10'
+          }`}
         >
           {/* Dynamic Subtitle scrolls naturally inside the form body rather than staying pinned in header */}
           <p data-testid="pin-editor-subtitle" className="text-xs leading-relaxed text-neutral-400">

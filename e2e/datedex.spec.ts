@@ -46,9 +46,45 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(floatingDock.getByRole('button', { name: 'Vault' })).toHaveCount(0);
     await expect(floatingDock.getByRole('button', { name: 'Import' })).toHaveCount(0);
 
-    // Map region renders with 3D toggle + zoom controls, and ZERO search/drop-pin/manual-coord/search-area UI
+    // Map region fills remaining viewport cleanly beneath sticky-top-chrome with ZERO page-level vertical scrolling
     const mapRegion = page.getByRole('region', { name: 'Datédex Monochrome 3D Map' });
     await expect(mapRegion).toBeVisible();
+    const mapViewportMetrics = await page.evaluate(() => {
+      const docEl = document.documentElement;
+      const topChrome = document.querySelector('[data-testid="sticky-top-chrome"]') as HTMLElement | null;
+      const mapSection = document.querySelector('[data-testid="datedex-map-section"]') as HTMLElement | null;
+      const topRect = topChrome?.getBoundingClientRect();
+      const mapRect = mapSection?.getBoundingClientRect();
+      return {
+        verticalOverflow: docEl.scrollHeight - docEl.clientHeight,
+        horizontalOverflow: docEl.scrollWidth - docEl.clientWidth,
+        topBottom: topRect ? Math.round(topRect.bottom) : 0,
+        mapTop: mapRect ? Math.round(mapRect.top) : 0,
+        mapBottom: mapRect ? Math.round(mapRect.bottom) : 0,
+        viewportHeight: window.innerHeight,
+      };
+    });
+    expect(mapViewportMetrics.verticalOverflow).toBeLessThanOrEqual(1);
+    expect(mapViewportMetrics.horizontalOverflow).toBeLessThanOrEqual(1);
+    expect(Math.abs(mapViewportMetrics.mapTop - mapViewportMetrics.topBottom)).toBeLessThanOrEqual(2);
+    expect(Math.abs(mapViewportMetrics.mapBottom - mapViewportMetrics.viewportHeight)).toBeLessThanOrEqual(2);
+
+    // Mini top-left 'X' dismiss button hides Sponsored banner on current tab (Map expands with zero scroll)
+    // and resets automatically when navigating to another tab
+    const dismissAdBtn = stickyTop.getByTestId('ad-banner-dismiss');
+    await expect(dismissAdBtn).toBeVisible();
+    await dismissAdBtn.click();
+    await expect(stickyTop.getByTestId('ad-banner-slot')).toHaveCount(0);
+    const mapOverflowAfterDismiss = await page.evaluate(
+      () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+    );
+    expect(mapOverflowAfterDismiss).toBeLessThanOrEqual(1);
+
+    await floatingDock.getByRole('button', { name: 'Pokédex' }).click();
+    await expect(stickyTop.getByTestId('ad-banner-slot')).toBeVisible();
+    await floatingDock.getByRole('button', { name: 'Map' }).click();
+    await expect(stickyTop.getByTestId('ad-banner-slot')).toBeVisible();
+
     await expect(mapRegion.getByRole('searchbox')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Toggle drop pin mode/i })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Manual latitude and longitude/i })).toHaveCount(0);
@@ -187,11 +223,35 @@ test.describe('Datédex Mobile PWA E2E', () => {
     const keyboardOpenScrollBox = await editorScrollBody.boundingBox();
     expect(keyboardOpenScrollBox?.height ?? 0).toBeGreaterThanOrEqual(320);
 
+    // Focusing a lower textarea ('Highlights & Memories') while the mobile keyboard is open
+    // automatically scrolls & centers the field cleanly inside the visible scroll container
+    const highlightsField = page.getByLabel('Highlights & Memories');
+    await highlightsField.focus();
+    await page.waitForTimeout(320);
+    const centeredFieldMetrics = await editorScrollBody.evaluate((scrollEl) => {
+      const textarea = scrollEl.querySelector('#pin-highlights') as HTMLElement | null;
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const fieldRect = textarea?.getBoundingClientRect();
+      return {
+        scrollTop: scrollEl.scrollTop,
+        fieldTop: fieldRect?.top ?? -1,
+        fieldBottom: fieldRect?.bottom ?? 9999,
+        scrollTopEdge: scrollRect.top,
+        scrollBottomEdge: scrollRect.bottom,
+      };
+    });
+    expect(centeredFieldMetrics.scrollTop).toBeGreaterThan(200);
+    expect(centeredFieldMetrics.fieldTop).toBeGreaterThanOrEqual(centeredFieldMetrics.scrollTopEdge - 20);
+    expect(centeredFieldMetrics.fieldBottom).toBeLessThanOrEqual(centeredFieldMetrics.scrollBottomEdge + 20);
+
     // Dismissing the mobile keyboard restores the modal action footer, floating dock, and '+' button
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(editorFooter).toBeVisible();
     await expect(floatingDock).toBeVisible();
     await expect(addBtn).toBeVisible();
+    await editorScrollBody.evaluate((el) => {
+      el.scrollTop = 0;
+    });
 
     await expect(page.getByTestId('pin-section-2').getByRole('searchbox')).toHaveCount(0);
     await expect(page.getByTestId('zero-cloud-badge')).toContainText(
@@ -259,12 +319,24 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(mapRegion).toContainText('JV');
     await expect(mapRegion).toContainText('E');
 
-    // City filter on Map ("Lives in" -> London) filters Map pins down to Julia Vance ("JV") and syncs to Pokédex
+    // City filters on Map work across Born in (Milan -> JV), Lives in (London -> JV), and Met in (Madrid -> E)
+    await page.getByTestId('map-city-dimension').selectOption('birthCity');
+    await page.getByTestId('map-city-value').selectOption('Milan');
+    await expect(mapRegion.locator('[data-pin-shape="teardrop"]')).toHaveCount(1);
+    await expect(mapRegion).toContainText('JV');
+    await expect(mapRegion).not.toContainText('🇫🇷');
+
     await page.getByTestId('map-city-dimension').selectOption('livingCity');
     await page.getByTestId('map-city-value').selectOption('London');
     await expect(mapRegion.locator('[data-pin-shape="teardrop"]')).toHaveCount(1);
     await expect(mapRegion).toContainText('JV');
     await expect(mapRegion).not.toContainText('🇫🇷');
+
+    await page.getByTestId('map-city-dimension').selectOption('metCity');
+    await page.getByTestId('map-city-value').selectOption('Madrid');
+    await expect(mapRegion.locator('[data-pin-shape="teardrop"]')).toHaveCount(1);
+    await expect(mapRegion).toContainText('🇫🇷');
+    await expect(mapRegion).not.toContainText('JV');
 
     // Clear city filter on Map restores both pins
     await page.getByTestId('map-city-filter-clear').click();

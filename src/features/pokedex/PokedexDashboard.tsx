@@ -16,7 +16,7 @@ import {
   getPinTenScaleScore,
   type PokedexFilter,
 } from '../../domain/analytics/pokedexStats';
-import { COUNTRY_BY_CODE, getCountryFlag } from '../../domain/countries/countries';
+import { COUNTRY_BY_CODE, getCountryFlag, normalizeGeoText } from '../../domain/countries/countries';
 import {
   EMPTY_CITY_FILTER,
   getCityOptionsForDimension,
@@ -324,9 +324,9 @@ export function PokedexDashboard({
             onChange={(e) => {
               const nextDimension = e.target.value as CityFilterDimension;
               const nextOptions = getCityOptionsForDimension(numberedPins, nextDimension);
-              const keepCity = nextOptions.includes(activeCityFilter.city)
-                ? activeCityFilter.city
-                : '';
+              const normalizedCurrent = normalizeGeoText(activeCityFilter.city);
+              const keepCity =
+                nextOptions.find((option) => normalizeGeoText(option) === normalizedCurrent) ?? '';
               updateCityFilter({ dimension: nextDimension, city: keepCity });
             }}
             className="dd-input min-w-0 flex-1 py-1.5 text-base sm:text-xs"

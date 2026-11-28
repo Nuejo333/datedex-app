@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MapPin, X } from 'lucide-react';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
-import { getCountryFlag } from '../../../domain/countries/countries';
+import { getCountryFlag, normalizeGeoText } from '../../../domain/countries/countries';
 import {
   EMPTY_CITY_FILTER,
   filterByActiveCityFilter,
@@ -672,7 +672,19 @@ export function DatedexMap({
     map.on('zoom', handleZoom);
     map.on('moveend', handleMoveEnd);
 
+    // Keep Mapbox GL canvas matched to container size when top banners dismiss or viewport resizes
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        if (typeof map.resize === 'function') {
+          map.resize();
+        }
+      });
+      resizeObserver.observe(containerRef.current);
+    }
+
     return () => {
+      resizeObserver?.disconnect();
       clearMountedMarkers();
       map.off('style.load', handleStyleLoad);
       map.off('pitchstart', handlePitchStart);
@@ -683,14 +695,43 @@ export function DatedexMap({
     };
   }, [hasMapboxToken, resolvedToken, clearMountedMarkers]);
 
+  // Enrich lightweight markers with decrypted pin city metadata so Born/Lives/Met filters stay accurate
+  const enrichedMarkers = useMemo<MapMarker[]>(() => {
+    if (pinLookup.size === 0) return markers;
+    return markers.map((marker) => {
+      const fullPin = pinLookup.get(marker.id);
+      if (!fullPin) return marker;
+      const birthCity = marker.birthCity?.trim() || fullPin.birthCity?.trim() || '';
+      const livingCity = marker.livingCity?.trim() || fullPin.livingCity?.trim() || '';
+      const metCity = marker.metCity?.trim() || fullPin.metCity?.trim() || '';
+      if (
+        birthCity === (marker.birthCity ?? '') &&
+        livingCity === (marker.livingCity ?? '') &&
+        metCity === (marker.metCity ?? '')
+      ) {
+        return marker;
+      }
+      return { ...marker, birthCity, livingCity, metCity };
+    });
+  }, [markers, pinLookup]);
+
   const cityFilterOptions = useMemo(
-    () => getCityOptionsForDimension(markers, activeCityFilter.dimension),
-    [markers, activeCityFilter.dimension],
+    () => getCityOptionsForDimension(enrichedMarkers, activeCityFilter.dimension),
+    [enrichedMarkers, activeCityFilter.dimension],
   );
 
+  const resolvedSelectedCity = useMemo(() => {
+    const normalized = normalizeGeoText(activeCityFilter.city);
+    if (!normalized) return '';
+    return (
+      cityFilterOptions.find((option) => normalizeGeoText(option) === normalized) ??
+      activeCityFilter.city
+    );
+  }, [activeCityFilter.city, cityFilterOptions]);
+
   const filteredMarkers = useMemo(
-    () => filterByActiveCityFilter(markers, activeCityFilter),
-    [markers, activeCityFilter],
+    () => filterByActiveCityFilter(enrichedMarkers, activeCityFilter),
+    [enrichedMarkers, activeCityFilter],
   );
 
   const hasActiveCityFilter =
@@ -948,7 +989,8 @@ export function DatedexMap({
   return (
     <section
       aria-label={t('map.regionAria')}
-      className="relative h-[min(74dvh,640px)] min-h-[460px] w-full overflow-hidden rounded-2xl border border-white/15 bg-black"
+      data-testid="datedex-map-section"
+      className="relative h-full min-h-0 w-full flex-1 overflow-hidden bg-black"
     >
       {/* Mapbox GL JS v3 Canvas OR Graceful Monochrome Fallback when Token Missing */}
       {hasMapboxToken ? (
@@ -1106,10 +1148,10 @@ export function DatedexMap({
           value={activeCityFilter.dimension}
           onChange={(e) => {
             const nextDimension = e.target.value as CityFilterDimension;
-            const nextOptions = getCityOptionsForDimension(markers, nextDimension);
-            const keepCity = nextOptions.includes(activeCityFilter.city)
-              ? activeCityFilter.city
-              : '';
+            const nextOptions = getCityOptionsForDimension(enrichedMarkers, nextDimension);
+            const normalizedCurrent = normalizeGeoText(activeCityFilter.city);
+            const keepCity =
+              nextOptions.find((option) => normalizeGeoText(option) === normalizedCurrent) ?? '';
             updateCityFilter({ dimension: nextDimension, city: keepCity });
           }}
           className="rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
@@ -1123,7 +1165,7 @@ export function DatedexMap({
         <select
           data-testid="map-city-value"
           aria-label={t('cityFilter.cityAria')}
-          value={activeCityFilter.city}
+          value={resolvedSelectedCity}
           onChange={(e) =>
             updateCityFilter({
               ...activeCityFilter,

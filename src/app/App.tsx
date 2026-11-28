@@ -3,7 +3,7 @@
  * Top-level mobile-first Datédex application shell composing all isolated feature
  * slices via Dexie local-first state, Web Crypto encryption, and optional Supabase sync.
  */
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookHeart,
   Globe2,
@@ -56,6 +56,7 @@ import {
   syncEncryptedPinsWithCloud,
   syncProfileToCloud,
 } from '../platform/supabase/sync';
+import { useAutoCenterFocusedField } from '../platform/ui/useAutoCenterFocusedField';
 import { useMobileKeyboardOpen } from '../platform/ui/useMobileKeyboardOpen';
 const DatedexMap = lazy(() =>
   import('../features/map/components/DatedexMap').then((mod) => ({ default: mod.DatedexMap })),
@@ -93,6 +94,7 @@ function AppShell(): React.JSX.Element {
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [adBannerDismissed, setAdBannerDismissed] = useState(false);
   const [interstitialOpen, setInterstitialOpen] = useState(false);
   const [cityFilter, setCityFilter] = useState<ActiveCityFilter>(EMPTY_CITY_FILTER);
   const [viewport, setViewport] = useState<MapViewport>({ latitude: 20, longitude: 0, zoom: 1.8 });
@@ -103,7 +105,14 @@ function AppShell(): React.JSX.Element {
   const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<SubscriptionSummary | null>(null);
   const [affiliates, setAffiliates] = useState<AffiliateOffer[]>([]);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
   const isKeyboardOpen = useMobileKeyboardOpen();
+  useAutoCenterFocusedField(mainScrollRef, activeTab !== 'map' && !editorOpen);
+
+  // Reset per-page sponsor dismissal whenever the user navigates to another tab or full-screen view
+  useEffect(() => {
+    setAdBannerDismissed(false);
+  }, [activeTab, settingsOpen, importOpen]);
 
   const supabaseConfigured = isSupabaseConfigured();
   const isPro = isProSubscriptionActive(subscription);
@@ -631,13 +640,23 @@ function AppShell(): React.JSX.Element {
     { id: 'map', label: t('app.dock.map'), icon: Globe2 },
     { id: 'rizz', label: t('app.dock.rizz'), icon: Sparkles },
   ];
+  const isMapTab = activeTab === 'map';
+  const sponsorResetKey = `${activeTab}:${settingsOpen ? '1' : '0'}:${importOpen ? '1' : '0'}`;
 
   return (
-    <div className="min-h-dvh w-full overflow-x-clip overscroll-x-none bg-black text-white">
+    <div
+      className={
+        isMapTab
+          ? 'flex h-dvh w-full flex-col overflow-hidden overscroll-none bg-black text-white'
+          : 'min-h-dvh w-full overflow-x-clip overscroll-x-none bg-black text-white'
+      }
+    >
       {/* Persistently anchored top header, 4-card stats bar, and Sponsored banner */}
       <div
         data-testid="sticky-top-chrome"
-        className="sticky top-0 z-30 border-b border-white/15 bg-black/95 backdrop-blur-md"
+        className={`${
+          isMapTab ? 'relative shrink-0' : 'sticky top-0'
+        } z-30 border-b border-white/15 bg-black/95 backdrop-blur-md`}
       >
         <HudStatsBar
           stats={hudStats}
@@ -656,10 +675,12 @@ function AppShell(): React.JSX.Element {
             setSettingsOpen(true);
           }}
         />
-        {!isPro && (
+        {!isPro && !adBannerDismissed && (
           <div className="mx-auto max-w-2xl px-4 pb-3">
             <AdBannerSlot
               isPro={isPro}
+              resetKey={sponsorResetKey}
+              onDismiss={() => setAdBannerDismissed(true)}
               onUpgradeClick={() => setActiveTab('rizz')}
             />
           </div>
@@ -667,9 +688,14 @@ function AppShell(): React.JSX.Element {
       </div>
 
       <main
-        className={`mx-auto w-full max-w-2xl space-y-4 overflow-x-clip px-4 pt-4 ${
-          isKeyboardOpen ? 'pb-[calc(2rem+env(safe-area-inset-bottom,0px))]' : 'pb-28'
-        }`}
+        ref={mainScrollRef}
+        className={
+          isMapTab
+            ? 'relative flex min-h-0 w-full flex-1 flex-col overflow-hidden'
+            : `mx-auto w-full max-w-2xl space-y-4 overflow-x-clip px-4 pt-4 ${
+                isKeyboardOpen ? 'pb-[calc(10rem+env(safe-area-inset-bottom,0px))]' : 'pb-28'
+              }`
+        }
       >
 
         {activeTab === 'pokedex' && (
@@ -689,15 +715,19 @@ function AppShell(): React.JSX.Element {
               offers={affiliates}
               placement="pokedex_feed"
               discreetMode={vaultSettings.discreetMode}
+              resetKey={sponsorResetKey}
             />
           </>
         )}
 
         {activeTab === 'map' && (
-          <div className="space-y-4">
+          <div
+            data-testid="map-viewport-container"
+            className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden"
+          >
             <Suspense
               fallback={
-                <div className="flex h-[min(74dvh,640px)] min-h-[460px] items-center justify-center rounded-2xl border border-white/15 bg-black text-xs text-neutral-400">
+                <div className="flex h-full min-h-0 w-full flex-1 items-center justify-center bg-black text-xs text-neutral-400">
                   {t('app.loadingGlobe')}
                 </div>
               }
@@ -727,11 +757,19 @@ function AppShell(): React.JSX.Element {
                 }}
               />
             </Suspense>
-            <AffiliateSlot
-              offers={affiliates}
-              placement="map_drawer"
-              discreetMode={vaultSettings.discreetMode}
-            />
+            {affiliates.some((offer) => offer.placement === 'map_drawer') &&
+              !vaultSettings.discreetMode && (
+                <div className="pointer-events-none absolute inset-x-3 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+9rem)] z-20 mx-auto max-w-2xl">
+                  <div className="pointer-events-auto">
+                    <AffiliateSlot
+                      offers={affiliates}
+                      placement="map_drawer"
+                      discreetMode={vaultSettings.discreetMode}
+                      resetKey={sponsorResetKey}
+                    />
+                  </div>
+                </div>
+              )}
           </div>
         )}
 
@@ -749,6 +787,7 @@ function AppShell(): React.JSX.Element {
               offers={affiliates}
               placement="rizz_footer"
               discreetMode={vaultSettings.discreetMode}
+              resetKey={sponsorResetKey}
             />
           </div>
         )}

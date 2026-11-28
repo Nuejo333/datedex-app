@@ -787,4 +787,58 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
     expect(onSelectMarker).toHaveBeenNthCalledWith(2, 'olbia-2');
     expect(onSelectMarker).toHaveBeenNthCalledWith(3, 'olbia-3');
   });
+
+  it('enriches marker city metadata from full pins and filters Born in, Lives in, and Met in accurately inside a full-viewport container', () => {
+    const markersMissingCities: MapMarker[] = SAMPLE_MARKERS.map((marker) => ({
+      ...marker,
+      birthCity: '',
+      livingCity: '',
+      metCity: '',
+    }));
+
+    render(
+      <DatedexMap
+        markers={markersMissingCities}
+        pins={SAMPLE_PINS}
+        discreetMode={false}
+        viewport={{ latitude: 46, longitude: 8, zoom: 15 }}
+        onViewportChange={vi.fn()}
+        onSelectMarker={vi.fn()}
+        onMapClick={vi.fn()}
+      />,
+    );
+
+    const mapSection = screen.getByTestId('datedex-map-section');
+    expect(mapSection.className).toContain('h-full');
+    expect(mapSection.className).toContain('flex-1');
+    expect(mapSection.className).toContain('min-h-0');
+    expect(mapSection.className).toContain('overflow-hidden');
+
+    // Born in -> Lyon matches only Elena Moreau
+    fireEvent.change(screen.getByTestId('map-city-dimension'), { target: { value: 'birthCity' } });
+    fireEvent.change(screen.getByTestId('map-city-value'), { target: { value: 'Lyon' } });
+    expect(screen.queryByTestId(`map-pin-${SAMPLE_PINS[0]!.id}`)).toBeNull();
+    expect(screen.queryByTestId(`map-pin-${SAMPLE_PINS[1]!.id}`)).toBeNull();
+    expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[2]!.id}`)).toBeInTheDocument();
+
+    // Lives in -> London matches only Julia Vance
+    fireEvent.change(screen.getByTestId('map-city-dimension'), { target: { value: 'livingCity' } });
+    fireEvent.change(screen.getByTestId('map-city-value'), { target: { value: 'London' } });
+    expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[0]!.id}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`map-pin-${SAMPLE_PINS[1]!.id}`)).toBeNull();
+    expect(screen.queryByTestId(`map-pin-${SAMPLE_PINS[2]!.id}`)).toBeNull();
+
+    // Met in -> Madrid matches only Sofia
+    fireEvent.change(screen.getByTestId('map-city-dimension'), { target: { value: 'metCity' } });
+    fireEvent.change(screen.getByTestId('map-city-value'), { target: { value: 'Madrid' } });
+    expect(screen.queryByTestId(`map-pin-${SAMPLE_PINS[0]!.id}`)).toBeNull();
+    expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[1]!.id}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`map-pin-${SAMPLE_PINS[2]!.id}`)).toBeNull();
+
+    // Clearing filter restores all 3 markers
+    fireEvent.click(screen.getByTestId('map-city-filter-clear'));
+    expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[0]!.id}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[1]!.id}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[2]!.id}`)).toBeInTheDocument();
+  });
 });

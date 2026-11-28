@@ -74,6 +74,7 @@ export const en = {
 
   // Monetization / Sponsored Banner / Interstitial / Affiliates
   'ad.bannerAria': 'Sponsored Banner',
+  'ad.dismissBannerAria': 'Dismiss sponsored banner',
   'ad.sponsored': 'Sponsored',
   'ad.freeTier': 'Free Tier',
   'ad.bannerCopy': 'Remove all ads & unlock Rizz AI with Datédex Pro (€2.99/mo).',
@@ -605,6 +606,7 @@ export const it: TranslationDictionary = {
 
   // Monetization / Sponsored Banner / Interstitial / Affiliates
   'ad.bannerAria': 'Banner sponsorizzato',
+  'ad.dismissBannerAria': 'Chiudi banner sponsorizzato',
   'ad.sponsored': 'Sponsorizzato',
   'ad.freeTier': 'Piano Gratuito',
   'ad.bannerCopy': 'Rimuovi tutti gli annunci e sblocca Rizz AI con Datédex Pro (€2.99/mese).',
@@ -1128,6 +1130,7 @@ export const es: TranslationDictionary = {
 
   // Monetization / Sponsored Banner / Interstitial / Affiliates
   'ad.bannerAria': 'Banner patrocinado',
+  'ad.dismissBannerAria': 'Cerrar banner patrocinado',
   'ad.sponsored': 'Patrocinado',
   'ad.freeTier': 'Plan Gratuito',
   'ad.bannerCopy': 'Elimina todos los anuncios y desbloquea Rizz AI con Datédex Pro (€2.99/mes).',

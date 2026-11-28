@@ -101,9 +101,11 @@ export class LocalPinRepository {
         nationalityCode: row.nationalityCode,
         nationalities,
         city: row.city,
-        birthCity: row.birthCity ?? sensitive.birthCity ?? '',
-        livingCity: row.livingCity ?? sensitive.livingCity ?? '',
-        metCity: row.metCity ?? sensitive.metCity ?? '',
+        // Cloud-synced StoredPin rows store city dimensions inside `encryptedSensitive` with blank top-level strings;
+        // fall back to decrypted values whenever top-level fields are blank/whitespace.
+        birthCity: row.birthCity?.trim() || sensitive.birthCity?.trim() || '',
+        livingCity: row.livingCity?.trim() || sensitive.livingCity?.trim() || '',
+        metCity: row.metCity?.trim() || sensitive.metCity?.trim() || '',
         latitude: row.latitude,
         longitude: row.longitude,
         rating: row.rating,

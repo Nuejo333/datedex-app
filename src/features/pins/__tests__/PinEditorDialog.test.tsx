@@ -490,7 +490,7 @@ describe('PinEditorDialog', () => {
     expect(scrollBody.className).toContain('overscroll-x-none');
     expect(scrollBody.className).toContain('overscroll-y-contain');
     expect(scrollBody.className).toContain('touch-pan-y');
-    expect(scrollBody.className).toContain('2.5rem+env(safe-area-inset-bottom');
+    expect(scrollBody.className).toContain('10rem+env(safe-area-inset-bottom');
 
     // Every section declares scroll-mt-4 and overflow-x-hidden to prevent horizontal drift
     for (let i = 1; i <= 6; i += 1) {

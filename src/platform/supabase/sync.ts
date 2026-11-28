@@ -123,6 +123,7 @@ export async function syncEncryptedPinsWithCloud(
       age: raw.age,
       nationalityCode: raw.nationality_code,
       city: raw.city,
+      // Top-level cloud rows do not store plaintext city facets; hydrated from `encryptedSensitive` in PinRepository.listPins
       birthCity: '',
       livingCity: '',
       metCity: '',

@@ -54,4 +54,53 @@ describe('LocalPinRepository', () => {
     await db1.delete();
     await db2.delete();
   });
+
+  it('hydrates birthCity, livingCity, and metCity from encryptedSensitive when cloud-synced top-level fields are blank', async () => {
+    const db1 = new DatedexDb(`test_db_sync_${crypto.randomUUID()}`);
+    const db2 = new DatedexDb(`test_db_sync_${crypto.randomUUID()}`);
+    const cryptoSvc = new WebCryptoService(() => 'repo-test-secret-key-002');
+    const repo1 = new LocalPinRepository(db1, cryptoSvc);
+    const repo2 = new LocalPinRepository(db2, cryptoSvc);
+
+    await repo1.savePin({
+      name: 'Camille',
+      age: 26,
+      nationalityCode: 'FR',
+      city: 'Lyon',
+      birthCity: 'Lyon',
+      livingCity: 'London',
+      metCity: 'Madrid',
+      latitude: 45.764,
+      longitude: 4.8357,
+      rating: 4.5,
+      relationshipStatus: 'dating',
+      intimacyLevel: 'kiss',
+      metChannel: 'Hinge',
+      dateMet: '2026-09-12',
+      notes: 'Evening rooftop',
+      vaultLocked: false,
+      vaultAlias: '',
+    });
+
+    // Simulate a Supabase cloud pull where plaintext top-level city columns are blank strings
+    const rawRows = await repo1.listRawStoredPins();
+    const remoteRows = rawRows.map((row) => ({
+      ...row,
+      birthCity: '',
+      livingCity: '',
+      metCity: '',
+      syncPending: false,
+    }));
+
+    await repo2.mergeRemotePins(remoteRows);
+    const hydrated = await repo2.listPins();
+
+    expect(hydrated).toHaveLength(1);
+    expect(hydrated[0]?.birthCity).toBe('Lyon');
+    expect(hydrated[0]?.livingCity).toBe('London');
+    expect(hydrated[0]?.metCity).toBe('Madrid');
+
+    await db1.delete();
+    await db2.delete();
+  });
 });
