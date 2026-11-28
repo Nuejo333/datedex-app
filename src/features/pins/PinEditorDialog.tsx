@@ -1221,7 +1221,7 @@ export function PinEditorDialog({
               </button>
             </div>
 
-            {/* City Where They Were Born (Real-City Selector + Capital Fallback) */}
+            {/* City Where They Were Born (Live Typeahead + Capital Fallback) */}
             <RealCitySelector
               id="pin-birth-city"
               name="birthCity"
@@ -1230,13 +1230,13 @@ export function PinEditorDialog({
               onChange={setBirthCity}
               countryCodes={nationalities}
               allowAllCountries
-              emptyOptionLabel={t('citySelector.capitalFallback', {
+              emptyOptionLabel={t('citySelector.birthPlaceholder', {
                 capital: primaryCapitalName,
               })}
               testId="birth-city-selector"
             />
 
-            {/* City Where They Live & City Where We Met (Real-City Selectors) */}
+            {/* City Where They Live & City Where We Met (Live Typeahead) */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <RealCitySelector
                 id="pin-living-city"
@@ -1246,7 +1246,7 @@ export function PinEditorDialog({
                 onChange={setLivingCity}
                 countryCodes={nationalities}
                 allowAllCountries
-                emptyOptionLabel={t('citySelector.noneSelected')}
+                emptyOptionLabel={t('citySelector.typePlaceholder')}
                 testId="living-city-selector"
               />
 
@@ -1258,7 +1258,7 @@ export function PinEditorDialog({
                 onChange={setMetCity}
                 countryCodes={nationalities}
                 allowAllCountries
-                emptyOptionLabel={t('citySelector.noneSelected')}
+                emptyOptionLabel={t('citySelector.typePlaceholder')}
                 testId="met-city-selector"
               />
             </div>
@@ -1549,7 +1549,7 @@ export function PinEditorDialog({
                 onChange={setHookupCity}
                 countryCodes={nationalities}
                 allowAllCountries
-                emptyOptionLabel={t('citySelector.noneSelected')}
+                emptyOptionLabel={t('citySelector.typePlaceholder')}
                 testId="hookup-city-selector"
               />
             </div>

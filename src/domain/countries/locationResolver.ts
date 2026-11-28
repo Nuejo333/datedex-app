@@ -103,6 +103,58 @@ export function getCountryCapital(countryCode: string): CountryEntry | null {
 }
 
 /**
+ * Resolved map location for a contact's second nationality (`2nd Roots`).
+ */
+export interface ResolvedSecondaryNationalityLocation {
+  nationalityCode: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+}
+
+/**
+ * Input parameters for resolving a contact's 2nd nationality coordinates.
+ */
+export interface SecondaryNationalityInput {
+  nationalityCode: string;
+  nationalities?: readonly string[];
+}
+
+/**
+ * Resolves valid map coordinates for a contact's second nationality (`2nd Roots`) when present
+ * and distinct from the primary `nationalityCode`.
+ * @param {SecondaryNationalityInput} input - Primary code and ordered heritage roots list.
+ * @returns {ResolvedSecondaryNationalityLocation | null} Secondary capital coordinates or null if single-nationality.
+ */
+export function resolveSecondaryNationalityLocation(
+  input: SecondaryNationalityInput,
+): ResolvedSecondaryNationalityLocation | null {
+  const roots = input.nationalities ?? [];
+  if (roots.length < 2) return null;
+
+  const primaryCode = input.nationalityCode.trim().toUpperCase();
+  for (let i = 1; i < roots.length; i += 1) {
+    const code = (roots[i] ?? '').trim().toUpperCase();
+    if (!code || code === primaryCode) continue;
+    const country = COUNTRY_BY_CODE.get(code);
+    if (
+      country &&
+      Number.isFinite(country.capitalLatitude) &&
+      Number.isFinite(country.capitalLongitude)
+    ) {
+      return {
+        nationalityCode: country.code,
+        city: country.capital,
+        latitude: country.capitalLatitude,
+        longitude: country.capitalLongitude,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Resolves map pin coordinates and display city label using the Datédex hierarchy:
  * 1. If `birthCity` is provided and geocodable, pin uses that city's coordinates and label.
  * 2. Otherwise fall back to the capital of the primary nationality (`Main Roots`),

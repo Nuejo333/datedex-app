@@ -841,4 +841,126 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
     expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[1]!.id}`)).toBeInTheDocument();
     expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[2]!.id}`)).toBeInTheDocument();
   });
+
+  it('opens a compact square contact preview card on pin click, supports Edit/Close, and masks details in Discreet mode', () => {
+    const onEditPin = vi.fn();
+    const { rerender } = render(
+      <DatedexMap
+        markers={SAMPLE_MARKERS}
+        pins={SAMPLE_PINS}
+        discreetMode={false}
+        viewport={{ latitude: 46, longitude: 8, zoom: 15 }}
+        onViewportChange={vi.fn()}
+        onSelectMarker={vi.fn()}
+        onEditPin={onEditPin}
+        onMapClick={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('map-pin-preview-card')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId(`map-pin-${SAMPLE_PINS[0]!.id}`));
+    const card = screen.getByTestId('map-pin-preview-card');
+    expect(card.tagName).toBe('ARTICLE');
+    expect(card.className).toContain('aspect-square');
+    expect(card).toHaveTextContent('Julia Vance');
+    expect(card).toHaveTextContent('Milan');
+    expect(card).toHaveTextContent('London');
+    expect(card).toHaveTextContent('Lisbon');
+    expect(screen.getByTestId('map-preview-rating')).toHaveTextContent('9.0/10');
+
+    // Quick edit action fires onEditPin and closes card
+    fireEvent.click(screen.getByTestId('map-preview-open-edit'));
+    expect(onEditPin).toHaveBeenCalledWith(SAMPLE_PINS[0]!.id);
+    expect(screen.queryByTestId('map-pin-preview-card')).not.toBeInTheDocument();
+
+    // In Discreet mode, opening the square preview card masks real name & cities
+    rerender(
+      <DatedexMap
+        markers={SAMPLE_MARKERS}
+        pins={SAMPLE_PINS}
+        discreetMode
+        viewport={{ latitude: 46, longitude: 8, zoom: 15 }}
+        onViewportChange={vi.fn()}
+        onSelectMarker={vi.fn()}
+        onEditPin={onEditPin}
+        onMapClick={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId(`map-pin-${SAMPLE_PINS[0]!.id}`));
+    const maskedCard = screen.getByTestId('map-pin-preview-card');
+    expect(maskedCard).toHaveTextContent('Milan Espresso');
+    expect(maskedCard).toHaveTextContent('Private Location');
+    expect(maskedCard).not.toHaveTextContent('Julia Vance');
+
+    fireEvent.click(screen.getByTestId('map-preview-close'));
+    expect(screen.queryByTestId('map-pin-preview-card')).not.toBeInTheDocument();
+  });
+
+  it('switches between Main nationality only and Main + 2nd nationality to plot 1 vs 2 pins for dual-nationality contacts', () => {
+    const dualPin: DecryptedPin = {
+      ...SAMPLE_PINS[0]!,
+      nationalities: ['DE', 'ES'],
+    };
+    const singlePin: DecryptedPin = {
+      ...SAMPLE_PINS[1]!,
+      nationalities: ['IT'],
+    };
+    const twoMarkers: MapMarker[] = [dualPin, singlePin].map((pin) => ({
+      id: pin.id,
+      pinId: pin.id,
+      nationalityRole: 'primary',
+      nationalities: pin.nationalities,
+      label: pin.name,
+      city: pin.city,
+      birthCity: pin.birthCity,
+      livingCity: pin.livingCity,
+      metCity: pin.metCity,
+      nationalityCode: pin.nationalityCode,
+      latitude: pin.latitude,
+      longitude: pin.longitude,
+      rating: pin.rating,
+      isVaultLocked: pin.vaultLocked,
+    }));
+
+    render(
+      <DatedexMap
+        markers={twoMarkers}
+        pins={[dualPin, singlePin]}
+        discreetMode={false}
+        viewport={{ latitude: 45, longitude: 5, zoom: 15 }}
+        onViewportChange={vi.fn()}
+        onSelectMarker={vi.fn()}
+        onMapClick={vi.fn()}
+      />,
+    );
+
+    const scopeSelect = screen.getByTestId('map-nationality-scope');
+    expect((scopeSelect as HTMLSelectElement).value).toBe('main');
+
+    // Main nationality only -> 1 pin for dualPin, 1 pin for singlePin
+    expect(screen.getByTestId(`map-pin-${dualPin.id}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`map-pin-${dualPin.id}::secondary::ES`)).not.toBeInTheDocument();
+
+    // Switch to Main + 2nd nationality -> 2 pins for dualPin (DE + ES), still 1 pin for singlePin
+    fireEvent.change(scopeSelect, { target: { value: 'main_and_second' } });
+    expect(screen.getByTestId(`map-pin-${dualPin.id}`)).toBeInTheDocument();
+    const secondaryBtn = screen.getByTestId(`map-pin-${dualPin.id}::secondary::ES`);
+    expect(secondaryBtn).toBeInTheDocument();
+    expect(secondaryBtn).toHaveAttribute('data-nationality-role', 'secondary');
+
+    // Clicking the 2nd-nationality pin opens the square preview card with the 2nd Roots badge
+    fireEvent.click(secondaryBtn);
+    const previewCard = screen.getByTestId('map-pin-preview-card');
+    expect(previewCard).toHaveTextContent('Julia Vance');
+    expect(screen.getByTestId('map-preview-secondary-badge')).toHaveTextContent('2nd Roots');
+
+    // Filtering by Lives in -> London keeps both pins of Julia Vance and hides Sofia
+    fireEvent.change(screen.getByTestId('map-city-dimension'), { target: { value: 'livingCity' } });
+    fireEvent.change(screen.getByTestId('map-city-value'), { target: { value: 'London' } });
+    expect(screen.getByTestId(`map-pin-${dualPin.id}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`map-pin-${dualPin.id}::secondary::ES`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`map-pin-${singlePin.id}`)).not.toBeInTheDocument();
+  });
 });

@@ -71,6 +71,7 @@ export function normalizeGeoText(value: string): string {
     .trim()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
     .toLowerCase();
 }
 
@@ -698,6 +699,65 @@ export function searchCities(query: string, limit: number = 8): CityCoordinateEn
   }
 
   return [...prefixMatches, ...substringMatches].slice(0, limit);
+}
+
+/**
+ * Returns live typeahead city suggestions ONLY when the user has typed a non-empty query.
+ * Matches city names, regions (e.g. Sardinia), and country names diacritic/case-insensitively,
+ * ranking cities from `preferredCountryCodes` (`Main Roots` / secondary roots) ahead of global hits.
+ * @param {string} query - Raw user-typed text.
+ * @param {readonly string[]} [preferredCountryCodes] - Ordered ISO alpha-2 country codes to prioritize.
+ * @param {number} [limit] - Maximum number of matching suggestions to return.
+ * @returns {CityCoordinateEntry[]} Ranked city matches, or `[]` when `query` is empty.
+ */
+export function suggestCitiesForTypeahead(
+  query: string,
+  preferredCountryCodes: readonly string[] = [],
+  limit: number = 8,
+): CityCoordinateEntry[] {
+  const normalized = normalizeGeoText(query);
+  if (!normalized) return [];
+
+  const preferredSet = new Set(
+    preferredCountryCodes.map((code) => code.trim().toUpperCase()).filter(Boolean),
+  );
+
+  const preferredPrefix: CityCoordinateEntry[] = [];
+  const globalPrefix: CityCoordinateEntry[] = [];
+  const preferredSubstring: CityCoordinateEntry[] = [];
+  const globalSubstring: CityCoordinateEntry[] = [];
+
+  for (const entry of GLOBAL_CITIES) {
+    const cityNorm = normalizeGeoText(entry.city);
+    const regionNorm = normalizeGeoText(entry.region ?? '');
+    const countryNorm = normalizeGeoText(COUNTRY_BY_CODE.get(entry.countryCode)?.name ?? '');
+    const isPreferred = preferredSet.has(entry.countryCode);
+
+    if (cityNorm.startsWith(normalized)) {
+      if (isPreferred) {
+        preferredPrefix.push(entry);
+      } else {
+        globalPrefix.push(entry);
+      }
+    } else if (
+      cityNorm.includes(normalized) ||
+      regionNorm.includes(normalized) ||
+      countryNorm.includes(normalized)
+    ) {
+      if (isPreferred) {
+        preferredSubstring.push(entry);
+      } else {
+        globalSubstring.push(entry);
+      }
+    }
+  }
+
+  return [
+    ...preferredPrefix,
+    ...globalPrefix,
+    ...preferredSubstring,
+    ...globalSubstring,
+  ].slice(0, limit);
 }
 
 /**

@@ -260,8 +260,24 @@ test.describe('Datédex Mobile PWA E2E', () => {
 
     await page.getByLabel('Name *').fill('Julia Vance');
     await page.getByLabel(/Main Roots/i).selectOption('IT');
-    await page.getByLabel('City Where They Were Born').selectOption('Milan');
-    await page.getByLabel('City Where They Live').selectOption('London');
+
+    // Add 2nd heritage root (Spain) so we can verify Main vs Main + 2nd nationality pins on Map
+    await page.getByTestId('add-heritage-root-btn').click();
+    await page.getByLabel('2nd Roots').selectOption('ES');
+
+    // City inputs show ZERO suggestion dropdown before typing, then show matching typeahead proposals
+    const birthCityInput = page.getByRole('combobox', { name: 'City Where They Were Born' });
+    await birthCityInput.click();
+    await expect(page.getByTestId('pin-birth-city-suggestions')).toHaveCount(0);
+    await birthCityInput.fill('Olb');
+    await expect(page.getByTestId('pin-birth-city-suggestions')).toContainText('Olbia — Sardinia');
+    await birthCityInput.fill('Mil');
+    await page.getByTestId('pin-birth-city-suggestions').getByRole('option', { name: /Milan — Lombardy/ }).click();
+
+    const livingCityInput = page.getByRole('combobox', { name: 'City Where They Live' });
+    await livingCityInput.fill('Lon');
+    await page.getByTestId('pin-living-city-suggestions').getByRole('option', { name: /London/ }).click();
+
     await page.getByLabel('Date We Met (First Date) *').fill('2026-10-10');
     await page.getByLabel('First Intimate Date').fill('2026-10-15');
     await page.getByLabel('The Story / How It Went').fill('Brera espresso');
@@ -292,12 +308,58 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(singlePin).not.toContainText('★');
     await expect(singlePin).not.toContainText('4.5');
 
+    // Tapping a map pin opens the compact square contact preview card (NOT the full editor)
+    await singlePin.click();
+    const previewCard = page.getByTestId('map-pin-preview-card');
+    await expect(previewCard).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Edit Connection' })).toHaveCount(0);
+    const previewBox = await previewCard.boundingBox();
+    expect(previewBox).not.toBeNull();
+    expect(Math.abs((previewBox?.width ?? 0) - (previewBox?.height ?? 0))).toBeLessThanOrEqual(4);
+    expect(previewBox?.width ?? 999).toBeLessThanOrEqual(270);
+    await expect(previewCard).toContainText('Julia Vance');
+    await expect(previewCard).toContainText('Milan');
+    await expect(previewCard).toContainText('London');
+    await page.getByTestId('map-preview-close').click();
+    await expect(previewCard).toHaveCount(0);
+
+    // Nationality scope filter: Main nationality only (1 pin) -> Main + 2nd nationality (2 pins for IT + ES)
+    await page.getByTestId('map-nationality-scope').selectOption('main_and_second');
+    // At low globe zoom Milan & Madrid may cluster into 2; expand if clustered or check 2 pins directly
+    const dualCluster = mapRegion.locator('[data-pin-shape="cluster-teardrop"]');
+    if (await dualCluster.isVisible()) {
+      await expect(dualCluster).toContainText('2');
+      await dualCluster.click();
+    }
+    await expect(mapRegion.locator('[data-pin-shape="teardrop"]')).toHaveCount(2);
+    await expect(mapRegion.locator('[data-nationality-role="secondary"]')).toHaveCount(1);
+    await page.getByTestId('map-nationality-scope').selectOption('main');
+    await expect(mapRegion.locator('[data-pin-shape="teardrop"]')).toHaveCount(1);
+    await expect(mapRegion.locator('[data-nationality-role="secondary"]')).toHaveCount(0);
+
+    // Recenter back to 3D globe zoom (wait for pin-tap flyTo animation, then recenter & wait for globe overview)
+    const recenterBtn = page.getByRole('button', { name: 'Recenter to 3D globe' });
+    const locateBtn = page.getByRole('button', { name: 'Locate me or recenter globe' });
+    if (await recenterBtn.isVisible().catch(() => false)) {
+      await recenterBtn.click();
+      await expect(locateBtn).toBeVisible();
+    } else {
+      // Wait briefly in case live Mapbox flyTo from pin tap finishes zooming past zoom 4
+      await page.waitForTimeout(1050);
+      if (await recenterBtn.isVisible().catch(() => false)) {
+        await recenterBtn.click();
+        await expect(locateBtn).toBeVisible();
+      }
+    }
+
     // 4. Add a second nearby connection ("Elena", France -> Paris capital fallback) with an OLDER date
     //    -> live chronological badge recalculates to Save #1, clusters into 1 pin of 2, and zooms to expand
     await page.getByRole('button', { name: 'Log new connection' }).click();
     await page.getByLabel('Name *').fill('Elena');
     await page.getByLabel(/Main Roots/i).selectOption('FR');
-    await page.getByLabel('City Where We Met').selectOption('Madrid');
+    const metCityInput = page.getByRole('combobox', { name: 'City Where We Met' });
+    await metCityInput.fill('Mad');
+    await page.getByTestId('pin-met-city-suggestions').getByRole('option', { name: /Madrid/ }).click();
     await page.getByLabel('Date We Met (First Date) *').fill('2026-04-02');
     await expect(page.getByTestId('pin-chronological-badge')).toHaveText('#1 - 02/04/26');
     await page.getByRole('button', { name: 'Save #1' }).click();
@@ -347,6 +409,18 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(page.getByTestId('hud-stats-grid')).toHaveCount(0);
     await expect(page.getByTestId('sticky-top-chrome').getByTestId('ad-banner-slot')).toBeVisible();
     await expect(mapRegion).not.toContainText('JV');
+    // Zoom out two steps from cluster-expansion zoom (6 -> 4) so Milan sits squarely inside the 390px canvas
+    const zoomOutBtn = page.getByRole('button', { name: 'Zoom out' });
+    await zoomOutBtn.click();
+    await page.waitForTimeout(350);
+    await zoomOutBtn.click();
+    await page.waitForTimeout(450);
+    await mapRegion.locator('[data-pin-shape="teardrop"][aria-label="Milan"]').click();
+    const maskedPreview = page.getByTestId('map-pin-preview-card');
+    await expect(maskedPreview).toBeVisible();
+    await expect(maskedPreview).toContainText('Private Location');
+    await expect(maskedPreview).not.toContainText('Julia Vance');
+    await page.getByTestId('map-preview-close').click();
 
     // Navigate to Pokédex tab while Discreet mode is active -> top stats stay hidden, sticky ad banner visible & cards masked
     await page.getByTestId('floating-dock').getByRole('button', { name: 'Pokédex' }).click();

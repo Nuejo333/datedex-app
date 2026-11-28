@@ -204,7 +204,7 @@ describe('PinEditorDialog', () => {
     expect(screen.getByTestId('pin-live-avatar')).toHaveTextContent('💃');
   });
 
-  it('removes Section 2 search bar, populates real cities for Main Roots in Sections 2 & 4, and falls back to nationality capital when birth city is unset', async () => {
+  it('removes Section 2 search bar, uses live typeahead city inputs hidden until typing, and falls back to nationality capital when birth city is unset', async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockResolvedValue(undefined);
 
@@ -221,10 +221,11 @@ describe('PinEditorDialog', () => {
       </LanguageProvider>,
     );
 
-    // Section 2 must have ZERO search bar input
+    // Section 2 must have ZERO search bar input and ZERO pre-rendered city suggestion listboxes
     const section2 = screen.getByTestId('pin-section-2');
     expect(within(section2).queryByRole('searchbox')).not.toBeInTheDocument();
     expect(within(section2).queryByTestId('country-quick-chips')).not.toBeInTheDocument();
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Name *'), 'Aiko');
 
@@ -232,10 +233,10 @@ describe('PinEditorDialog', () => {
     const mainRoots = screen.getByLabelText(/Main Roots/i);
     await user.selectOptions(mainRoots, 'JP');
 
-    // Birth City selector populates real Japanese cities and defaults to Tokyo capital fallback
-    const birthCitySelect = screen.getByLabelText('City Where They Were Born');
-    expect(within(birthCitySelect).getByRole('option', { name: 'Tokyo' })).toBeInTheDocument();
-    expect(within(birthCitySelect).getByRole('option', { name: 'Kyoto — Kansai' })).toBeInTheDocument();
+    // Focusing empty Birth City input still shows ZERO static list; defaults to Tokyo capital fallback
+    const birthCityInput = screen.getByLabelText('City Where They Were Born');
+    await user.click(birthCityInput);
+    expect(screen.queryByTestId('pin-birth-city-suggestions')).not.toBeInTheDocument();
     expect(screen.getByTestId('pin-resolved-location')).toHaveTextContent('Tokyo');
     expect(screen.getByTestId('pin-resolved-location')).toHaveTextContent('35.6762');
 
@@ -244,12 +245,21 @@ describe('PinEditorDialog', () => {
     const secondRoot = screen.getByLabelText('2nd Roots');
     await user.selectOptions(secondRoot, 'FR');
 
-    // Select real cities for Living City, Met City, and Section 4 Hookup City
-    await user.selectOptions(screen.getByLabelText('City Where They Live'), 'London');
-    await user.selectOptions(screen.getByLabelText('City Where We Met'), 'Paris');
-    const hookupCitySelect = screen.getByLabelText('Hookup City');
-    expect(within(hookupCitySelect).getByRole('option', { name: /Kyoto/ })).toBeInTheDocument();
-    await user.selectOptions(hookupCitySelect, 'Paris');
+    // Live typeahead for Living City, Met City, and Section 4 Hookup City
+    const livingInput = screen.getByLabelText('City Where They Live');
+    await user.type(livingInput, 'Lon');
+    const livingList = screen.getByTestId('pin-living-city-suggestions');
+    fireEvent.mouseDown(within(livingList).getByRole('option', { name: /London/ }));
+
+    const metInput = screen.getByLabelText('City Where We Met');
+    await user.type(metInput, 'Par');
+    const metList = screen.getByTestId('pin-met-city-suggestions');
+    fireEvent.mouseDown(within(metList).getByRole('option', { name: /Paris/ }));
+
+    const hookupCityInput = screen.getByLabelText('Hookup City');
+    await user.type(hookupCityInput, 'Par');
+    const hookupList = screen.getByTestId('pin-hookup-city-suggestions');
+    fireEvent.mouseDown(within(hookupList).getByRole('option', { name: /Paris/ }));
 
     // Footer shows Save #4 for new entry
     const saveBtn = screen.getByRole('button', { name: 'Save #4' });
@@ -305,7 +315,12 @@ describe('PinEditorDialog', () => {
 
     await user.selectOptions(howWeMet, 'Friends');
     await user.type(screen.getByLabelText('Name *'), 'Chiara');
-    await user.selectOptions(screen.getByLabelText('City Where They Were Born'), 'Milan');
+    await user.type(screen.getByLabelText('City Where They Were Born'), 'Mil');
+    fireEvent.mouseDown(
+      within(screen.getByTestId('pin-birth-city-suggestions')).getByRole('option', {
+        name: /Milan — Lombardy/,
+      }),
+    );
     const intimacySelect = screen.getByLabelText('Intimacy Level');
     expect(within(intimacySelect).getByRole('option', { name: 'Hand Foreplay' })).toBeInTheDocument();
     expect(within(intimacySelect).getByRole('option', { name: 'Oral Foreplay' })).toBeInTheDocument();
@@ -399,18 +414,25 @@ describe('PinEditorDialog', () => {
 
     await user.type(screen.getByLabelText('Name *'), 'Giulia');
 
-    // Main Roots defaults to IT: Olbia & Cannigione appear with Sardinia region and resolve real coordinates
-    const birthCitySelect = screen.getByLabelText('City Where They Were Born');
-    expect(within(birthCitySelect).getByRole('option', { name: 'Olbia — Sardinia' })).toBeInTheDocument();
-    expect(
-      within(birthCitySelect).getByRole('option', { name: 'Cannigione — Sardinia' }),
-    ).toBeInTheDocument();
+    // Main Roots defaults to IT: no suggestions until user types; typing reveals Cannigione & Olbia with Sardinia region
+    const birthCityInput = screen.getByLabelText('City Where They Were Born');
+    expect(screen.queryByTestId('pin-birth-city-suggestions')).not.toBeInTheDocument();
 
-    await user.selectOptions(birthCitySelect, 'Cannigione');
+    await user.type(birthCityInput, 'Canni');
+    const birthSuggestions = screen.getByTestId('pin-birth-city-suggestions');
+    const cannigioneOption = within(birthSuggestions).getByRole('option', {
+      name: /Cannigione — Sardinia/,
+    });
+    fireEvent.mouseDown(cannigioneOption);
     expect(screen.getByTestId('pin-resolved-location')).toHaveTextContent('Cannigione');
     expect(screen.getByTestId('pin-resolved-location')).toHaveTextContent('41.1086');
 
-    await user.selectOptions(screen.getByLabelText('Hookup City'), 'Olbia');
+    const hookupInput = screen.getByLabelText('Hookup City');
+    await user.type(hookupInput, 'Olb');
+    const hookupSuggestions = screen.getByTestId('pin-hookup-city-suggestions');
+    fireEvent.mouseDown(
+      within(hookupSuggestions).getByRole('option', { name: /Olbia — Sardinia/ }),
+    );
 
     // Set Date We Met = 2026-08-10 and Dates2Bed = '3' (+2 days)
     const dateMetInput = screen.getByLabelText('Date We Met (First Date) *');

@@ -13,10 +13,22 @@ export interface MapCoordinate {
 }
 
 /**
+ * Map nationality display scope controlling whether dual-nationality contacts plot
+ * only their primary nationality pin or both primary and 2nd nationality pins.
+ */
+export type MapNationalityScope = 'main' | 'main_and_second';
+
+/**
  * Lightweight marker projection passed to `IMapProvider`.
  */
 export interface MapMarker {
   id: string;
+  /** Canonical owning `DecryptedPin.id` (matches `id` for primary pins; points to parent pin for secondary pins). */
+  pinId?: string;
+  /** Whether this marker represents the contact's primary nationality or 2nd nationality. */
+  nationalityRole?: 'primary' | 'secondary';
+  /** Ordered ISO alpha-2 heritage roots (`[mainRoots, secondRoots, ...]`). */
+  nationalities?: string[];
   label: string;
   city: string;
   birthCity?: string;

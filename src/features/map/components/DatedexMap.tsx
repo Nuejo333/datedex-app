@@ -17,7 +17,11 @@ import {
   type ActiveCityFilter,
   type CityFilterDimension,
 } from '../../../domain/filters/pinCityFilters';
-import type { MapMarker, MapProviderProps } from '../../../domain/map/types';
+import {
+  expandMarkersForNationalityScope,
+  getMarkerPinId,
+} from '../../../domain/map/nationalityScope';
+import type { MapMarker, MapNationalityScope, MapProviderProps } from '../../../domain/map/types';
 import type { DecryptedPin } from '../../../domain/models/pin';
 import { maskPinForDiscreet, type DisplayPin } from '../../../domain/vault/masking';
 import { useTranslation } from '../../../platform/i18n/LanguageContext';
@@ -32,18 +36,26 @@ import {
   type AutoPitchState,
 } from '../utils/monochromeStyle';
 import { MapFloatingControls } from './MapFloatingControls';
+import { MapPinPreviewCard } from './MapPinPreviewCard';
 
 /**
  * Extended props for `DatedexMap`, strictly satisfying `MapProviderProps` (`IMapProvider`)
- * while supporting full pin masking via `maskPinForDiscreet`.
+ * while supporting full pin masking via `maskPinForDiscreet`, dual-nationality scope,
+ * and quick-edit callbacks from the compact square contact preview card.
  */
 export interface DatedexMapProps extends MapProviderProps {
-  /** Optional full decrypted pins used by `maskPinForDiscreet` for vault aliases. */
+  /** Optional full decrypted pins used by `maskPinForDiscreet` for vault aliases & preview cards. */
   pins?: DecryptedPin[];
   /** Optional shared city filter synchronized with `Pokédex`. */
   cityFilter?: ActiveCityFilter;
   /** Callback when the user changes or clears the map city filter. */
   onCityFilterChange?: (next: ActiveCityFilter) => void;
+  /** Optional controlled nationality display scope (`'main'` vs `'main_and_second'`). */
+  nationalityScope?: MapNationalityScope;
+  /** Callback when the user switches nationality display scope. */
+  onNationalityScopeChange?: (next: MapNationalityScope) => void;
+  /** Optional callback triggered from the square contact preview card's `Edit / Details` button. */
+  onEditPin?: (pinId: string) => void;
   /** Optional token override; defaults strictly to `import.meta.env.VITE_MAPBOX_ACCESS_TOKEN`. */
   accessToken?: string;
 }
@@ -131,13 +143,18 @@ export function resolveMaskedMapPin(
   pinLookup: ReadonlyMap<string, DecryptedPin>,
   discreetMode: boolean,
 ): DisplayPin {
-  const existing = pinLookup.get(marker.id);
+  const ownerId = getMarkerPinId(marker);
+  const existing = pinLookup.get(ownerId);
   const pinRecord: DecryptedPin = existing ?? {
-    id: marker.id,
+    id: ownerId,
     name: marker.label,
     age: null,
     nationalityCode: marker.nationalityCode,
+    nationalities: marker.nationalities,
     city: marker.city,
+    birthCity: marker.birthCity,
+    livingCity: marker.livingCity,
+    metCity: marker.metCity,
     latitude: marker.latitude,
     longitude: marker.longitude,
     rating: marker.rating,
@@ -383,18 +400,23 @@ function buildPinMarkerElement(
   discreetMode: boolean,
   isSelected: boolean,
   isSpiderfied: boolean = false,
+  secondaryAriaFormatter?: (label: string) => string,
 ): HTMLButtonElement {
   const initials = discreetMode ? '' : extractPinInitials(display.displayName);
+  const isSecondary = marker.nationalityRole === 'secondary';
+  const baseAriaLabel = discreetMode ? `${marker.city}` : `${initials} — ${display.displayCity}`;
 
   const button = document.createElement('button');
   button.type = 'button';
   button.dataset.testid = `map-pin-${marker.id}`;
+  button.dataset.pinId = getMarkerPinId(marker);
+  button.dataset.nationalityRole = isSecondary ? 'secondary' : 'primary';
   button.dataset.pinShape = 'teardrop';
   button.dataset.masked = String(display.isMasked);
   button.dataset.spiderfied = String(isSpiderfied);
   button.setAttribute(
     'aria-label',
-    discreetMode ? `${marker.city}` : `${initials} — ${display.displayCity}`,
+    isSecondary && secondaryAriaFormatter ? secondaryAriaFormatter(baseAriaLabel) : baseAriaLabel,
   );
   button.className = [
     'group relative inline-flex cursor-pointer flex-col items-center',
@@ -410,7 +432,9 @@ function buildPinMarkerElement(
     initials ? 'px-2.5 py-1.5' : 'h-8 w-8 p-0',
     isSelected
       ? 'border-white bg-white text-black'
-      : 'border-white/80 bg-[#111111]/95 text-white group-hover:border-white',
+      : isSecondary
+        ? 'border-red-500/85 bg-[#111111]/95 text-white group-hover:border-red-400'
+        : 'border-white/80 bg-[#111111]/95 text-white group-hover:border-white',
   ].join(' ');
 
   const flagSpan = document.createElement('span');
@@ -437,14 +461,18 @@ function buildPinMarkerElement(
     '-mt-[5px] h-2.5 w-2.5 rotate-45 border-r-2 border-b-2 shadow-md',
     isSelected
       ? 'border-white bg-white'
-      : 'border-white/80 bg-[#111111] group-hover:border-white',
+      : isSecondary
+        ? 'border-red-500/85 bg-[#111111] group-hover:border-red-400'
+        : 'border-white/80 bg-[#111111] group-hover:border-white',
   ].join(' ');
   button.appendChild(pointer);
 
   // Coordinate anchor dot directly at the bottom tip
   const anchorDot = document.createElement('span');
   anchorDot.setAttribute('aria-hidden', 'true');
-  anchorDot.className = 'mt-0.5 h-1.5 w-1.5 rounded-full bg-white/80 shadow shadow-black';
+  anchorDot.className = isSecondary
+    ? 'mt-0.5 h-1.5 w-1.5 rounded-full bg-red-500 shadow shadow-black'
+    : 'mt-0.5 h-1.5 w-1.5 rounded-full bg-white/80 shadow shadow-black';
   button.appendChild(anchorDot);
 
   return button;
@@ -528,13 +556,21 @@ export function DatedexMap({
   onSelectMarker,
   cityFilter: controlledCityFilter,
   onCityFilterChange,
+  nationalityScope: controlledNationalityScope,
+  onNationalityScopeChange,
+  onEditPin,
   accessToken,
 }: DatedexMapProps): React.JSX.Element {
   const { t } = useTranslation();
   const [internalCityFilter, setInternalCityFilter] =
     useState<ActiveCityFilter>(EMPTY_CITY_FILTER);
+  const [internalNationalityScope, setInternalNationalityScope] =
+    useState<MapNationalityScope>('main');
+  const [previewMarkerId, setPreviewMarkerId] = useState<string | null>(null);
   const activeCityFilter = controlledCityFilter ?? internalCityFilter;
   const updateCityFilter = onCityFilterChange ?? setInternalCityFilter;
+  const activeNationalityScope = controlledNationalityScope ?? internalNationalityScope;
+  const updateNationalityScope = onNationalityScopeChange ?? setInternalNationalityScope;
 
   // Security: read public token strictly from Vite env (never hardcoded)
   const resolvedToken = (accessToken ?? import.meta.env.VITE_MAPBOX_ACCESS_TOKEN ?? '').trim();
@@ -563,6 +599,8 @@ export function DatedexMap({
   translateRef.current = t;
 
   const initialViewportRef = useRef(viewport);
+  const lastHandledSelectedPinIdRef = useRef<string | null>(selectedPinId);
+  const scopedMarkersRef = useRef<MapMarker[]>([]);
 
   const pinLookup = useMemo(() => {
     const map = new Map<string, DecryptedPin>();
@@ -695,29 +733,16 @@ export function DatedexMap({
     };
   }, [hasMapboxToken, resolvedToken, clearMountedMarkers]);
 
-  // Enrich lightweight markers with decrypted pin city metadata so Born/Lives/Met filters stay accurate
-  const enrichedMarkers = useMemo<MapMarker[]>(() => {
-    if (pinLookup.size === 0) return markers;
-    return markers.map((marker) => {
-      const fullPin = pinLookup.get(marker.id);
-      if (!fullPin) return marker;
-      const birthCity = marker.birthCity?.trim() || fullPin.birthCity?.trim() || '';
-      const livingCity = marker.livingCity?.trim() || fullPin.livingCity?.trim() || '';
-      const metCity = marker.metCity?.trim() || fullPin.metCity?.trim() || '';
-      if (
-        birthCity === (marker.birthCity ?? '') &&
-        livingCity === (marker.livingCity ?? '') &&
-        metCity === (marker.metCity ?? '')
-      ) {
-        return marker;
-      }
-      return { ...marker, birthCity, livingCity, metCity };
-    });
-  }, [markers, pinLookup]);
+  // Enrich lightweight markers with decrypted pin city/nationality metadata and expand 2nd-nationality pins when active
+  const scopedMarkers = useMemo<MapMarker[]>(
+    () => expandMarkersForNationalityScope(markers, pinLookup, activeNationalityScope),
+    [markers, pinLookup, activeNationalityScope],
+  );
+  scopedMarkersRef.current = scopedMarkers;
 
   const cityFilterOptions = useMemo(
-    () => getCityOptionsForDimension(enrichedMarkers, activeCityFilter.dimension),
-    [enrichedMarkers, activeCityFilter.dimension],
+    () => getCityOptionsForDimension(scopedMarkers, activeCityFilter.dimension),
+    [scopedMarkers, activeCityFilter.dimension],
   );
 
   const resolvedSelectedCity = useMemo(() => {
@@ -730,9 +755,21 @@ export function DatedexMap({
   }, [activeCityFilter.city, cityFilterOptions]);
 
   const filteredMarkers = useMemo(
-    () => filterByActiveCityFilter(enrichedMarkers, activeCityFilter),
-    [enrichedMarkers, activeCityFilter],
+    () => filterByActiveCityFilter(scopedMarkers, activeCityFilter),
+    [scopedMarkers, activeCityFilter],
   );
+
+  const previewMarker = useMemo(
+    () => (previewMarkerId ? filteredMarkers.find((m) => m.id === previewMarkerId) ?? null : null),
+    [previewMarkerId, filteredMarkers],
+  );
+
+  // Automatically dismiss preview card if the previewed pin is filtered out or deleted
+  useEffect(() => {
+    if (previewMarkerId && !previewMarker) {
+      setPreviewMarkerId(null);
+    }
+  }, [previewMarkerId, previewMarker]);
 
   const hasActiveCityFilter =
     activeCityFilter.dimension !== 'all' || activeCityFilter.city.trim().length > 0;
@@ -756,6 +793,7 @@ export function DatedexMap({
           translateRef.current('map.clusterAria', { count: item.markers.length }),
         );
         const onClick = (): void => {
+          setPreviewMarkerId(null);
           const nextZoom = computeClusterExpansionZoom(item, map.getZoom());
           map.flyTo({
             center: [item.longitude, item.latitude],
@@ -770,22 +808,28 @@ export function DatedexMap({
           .addTo(map);
         mountedMarkersRef.current.push({ marker: mapboxMarker, element, onClick });
       } else {
+        const ownerPinId = getMarkerPinId(item.marker);
         const display = resolveMaskedMapPin(item.marker, pinLookup, discreetMode);
+        const isMarkerSelected =
+          item.marker.id === previewMarkerId || ownerPinId === selectedPinId;
         const element = buildPinMarkerElement(
           item.marker,
           display,
           discreetMode,
-          item.marker.id === selectedPinId,
+          isMarkerSelected,
           Boolean(item.isSpiderfied),
+          (label) => translateRef.current('map.secondaryPinAria', { label }),
         );
         const onClick = (): void => {
+          lastHandledSelectedPinIdRef.current = ownerPinId;
+          setPreviewMarkerId(item.marker.id);
           map.flyTo({
             center: [item.longitude, item.latitude],
             zoom: Math.max(map.getZoom(), 14.5),
             duration: 900,
             essential: true,
           });
-          onSelectMarkerRef.current(item.marker.id);
+          onSelectMarkerRef.current(ownerPinId);
         };
         element.addEventListener('click', onClick);
         const mapboxMarker = new mapboxgl.Marker({ element, anchor: 'bottom' })
@@ -862,13 +906,26 @@ export function DatedexMap({
     return () => {
       clearMountedMarkers();
     };
-  }, [renderItems, pinLookup, discreetMode, selectedPinId, clearMountedMarkers, hasMapboxToken]);
+  }, [
+    renderItems,
+    pinLookup,
+    discreetMode,
+    selectedPinId,
+    previewMarkerId,
+    clearMountedMarkers,
+    hasMapboxToken,
+  ]);
 
-  // Smoothly flyTo when an external pin selection changes
+  // Smoothly flyTo ONLY when an external `selectedPinId` changes (never on preview close or pin list re-renders)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !selectedPinId) return;
-    const found = markers.find((m) => m.id === selectedPinId);
+    if (!selectedPinId) {
+      lastHandledSelectedPinIdRef.current = null;
+      return;
+    }
+    if (!map || selectedPinId === lastHandledSelectedPinIdRef.current) return;
+    lastHandledSelectedPinIdRef.current = selectedPinId;
+    const found = scopedMarkersRef.current.find((m) => getMarkerPinId(m) === selectedPinId);
     if (!found) return;
     map.flyTo({
       center: [found.longitude, found.latitude],
@@ -876,7 +933,7 @@ export function DatedexMap({
       duration: 850,
       essential: true,
     });
-  }, [selectedPinId, markers]);
+  }, [selectedPinId]);
 
   const handleToggle3DBuildings = useCallback((): void => {
     setShow3DBuildings((prev) => {
@@ -1064,23 +1121,36 @@ export function DatedexMap({
             }
 
             const marker = item.marker;
+            const ownerPinId = getMarkerPinId(marker);
+            const isSecondary = marker.nationalityRole === 'secondary';
             const display = resolveMaskedMapPin(marker, pinLookup, discreetMode);
             const initials = discreetMode ? '' : extractPinInitials(display.displayName);
-            const isSelected = marker.id === selectedPinId;
+            const isSelected = marker.id === previewMarkerId || ownerPinId === selectedPinId;
             const spiderOffset = item.isSpiderfied ? item.spiderfyOffsetPx : undefined;
             const anchorLeft = projectLngToPercent(item.originLongitude ?? item.longitude);
             const anchorTop = projectLatToPercent(item.originLatitude ?? item.latitude);
+            const baseAriaLabel = discreetMode
+              ? `${marker.city}`
+              : `${initials} — ${display.displayCity}`;
             return (
               <button
                 key={marker.id}
                 type="button"
                 data-testid={`fallback-pin-${marker.id}`}
+                data-pin-id={ownerPinId}
+                data-nationality-role={isSecondary ? 'secondary' : 'primary'}
                 data-pin-shape="teardrop"
                 data-spiderfied={String(Boolean(item.isSpiderfied))}
-                aria-label={discreetMode ? `${marker.city}` : `${initials} — ${display.displayCity}`}
+                aria-label={
+                  isSecondary
+                    ? t('map.secondaryPinAria', { label: baseAriaLabel })
+                    : baseAriaLabel
+                }
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelectMarker(marker.id);
+                  lastHandledSelectedPinIdRef.current = ownerPinId;
+                  setPreviewMarkerId(marker.id);
+                  onSelectMarker(ownerPinId);
                 }}
                 style={
                   spiderOffset
@@ -1101,7 +1171,9 @@ export function DatedexMap({
                   } ${
                     isSelected
                       ? 'border-white bg-white text-black'
-                      : 'border-white/80 bg-[#111111]/95 text-white'
+                      : isSecondary
+                        ? 'border-red-500/85 bg-[#111111]/95 text-white'
+                        : 'border-white/80 bg-[#111111]/95 text-white'
                   }`}
                 >
                   <span aria-hidden="true" className="text-sm leading-none">
@@ -1114,12 +1186,18 @@ export function DatedexMap({
                 <span
                   aria-hidden="true"
                   className={`-mt-[5px] h-2.5 w-2.5 rotate-45 border-r-2 border-b-2 shadow-md ${
-                    isSelected ? 'border-white bg-white' : 'border-white/80 bg-[#111111]'
+                    isSelected
+                      ? 'border-white bg-white'
+                      : isSecondary
+                        ? 'border-red-500/85 bg-[#111111]'
+                        : 'border-white/80 bg-[#111111]'
                   }`}
                 />
                 <span
                   aria-hidden="true"
-                  className="mt-0.5 h-1.5 w-1.5 rounded-full bg-white/80 shadow shadow-black"
+                  className={`mt-0.5 h-1.5 w-1.5 rounded-full shadow shadow-black ${
+                    isSecondary ? 'bg-red-500' : 'bg-white/80'
+                  }`}
                 />
               </button>
             );
@@ -1136,7 +1214,7 @@ export function DatedexMap({
         </div>
       )}
 
-      {/* Compact Monochrome City Filter Pill (All Cities / Born in / Lives in / Met in) */}
+      {/* Compact Monochrome City & Nationality Scope Filter Pill */}
       <div
         data-testid="map-city-filter"
         className="absolute top-3 left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#111111]/90 px-2 py-1.5 shadow-xl shadow-black/60 backdrop-blur-md"
@@ -1148,7 +1226,7 @@ export function DatedexMap({
           value={activeCityFilter.dimension}
           onChange={(e) => {
             const nextDimension = e.target.value as CityFilterDimension;
-            const nextOptions = getCityOptionsForDimension(enrichedMarkers, nextDimension);
+            const nextOptions = getCityOptionsForDimension(scopedMarkers, nextDimension);
             const normalizedCurrent = normalizeGeoText(activeCityFilter.city);
             const keepCity =
               nextOptions.find((option) => normalizeGeoText(option) === normalizedCurrent) ?? '';
@@ -1182,6 +1260,17 @@ export function DatedexMap({
           ))}
         </select>
 
+        <select
+          data-testid="map-nationality-scope"
+          aria-label={t('map.nationalityScopeAria')}
+          value={activeNationalityScope}
+          onChange={(e) => updateNationalityScope(e.target.value as MapNationalityScope)}
+          className="max-w-[170px] rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
+        >
+          <option value="main">{t('map.nationalityScopeMain')}</option>
+          <option value="main_and_second">{t('map.nationalityScopeMainAndSecond')}</option>
+        </select>
+
         {hasActiveCityFilter && (
           <button
             type="button"
@@ -1195,6 +1284,31 @@ export function DatedexMap({
           </button>
         )}
       </div>
+
+      {/* Compact Square Contact Card Preview on Pin Tap */}
+      {previewMarker && (() => {
+        const ownerPinId = getMarkerPinId(previewMarker);
+        const previewDisplay = resolveMaskedMapPin(previewMarker, pinLookup, discreetMode);
+        const previewInitials = discreetMode ? '' : extractPinInitials(previewDisplay.displayName);
+        return (
+          <MapPinPreviewCard
+            marker={previewMarker}
+            display={previewDisplay}
+            pin={pinLookup.get(ownerPinId) ?? null}
+            discreetMode={discreetMode}
+            initials={previewInitials}
+            onClose={() => setPreviewMarkerId(null)}
+            onEdit={
+              onEditPin
+                ? () => {
+                    setPreviewMarkerId(null);
+                    onEditPin(ownerPinId);
+                  }
+                : undefined
+            }
+          />
+        );
+      })()}
 
       {/* Floating Bottom-Right Monochrome Controls (3D toggle above +/- zoom & recenter) */}
       <MapFloatingControls

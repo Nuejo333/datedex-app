@@ -69,8 +69,10 @@ export class LocalPinRepository {
         intimacyLevel: 'none',
         vaultAlias: '',
       };
+      let decryptedOk = false;
       try {
         sensitive = await this.crypto.decryptSensitiveFields(row.encryptedSensitive);
+        decryptedOk = true;
       } catch {
         // Preserve record visibility if device key rotated; user can restore backup
         sensitive = {
@@ -84,6 +86,18 @@ export class LocalPinRepository {
         sensitive.nationalities && sensitive.nationalities.length > 0
           ? sensitive.nationalities
           : [row.nationalityCode];
+
+      // Authoritative city facets live inside `encryptedSensitive` (synced across devices);
+      // prefer decrypted values whenever present, falling back to top-level Dexie columns for legacy/unreadable rows.
+      const resolveCityFacet = (
+        decryptedValue: string | undefined,
+        topLevelValue: string | undefined,
+      ): string => {
+        if (decryptedOk && decryptedValue !== undefined) {
+          return decryptedValue.trim();
+        }
+        return (topLevelValue ?? '').trim();
+      };
 
       decrypted.push({
         id: row.id,
@@ -101,11 +115,9 @@ export class LocalPinRepository {
         nationalityCode: row.nationalityCode,
         nationalities,
         city: row.city,
-        // Cloud-synced StoredPin rows store city dimensions inside `encryptedSensitive` with blank top-level strings;
-        // fall back to decrypted values whenever top-level fields are blank/whitespace.
-        birthCity: row.birthCity?.trim() || sensitive.birthCity?.trim() || '',
-        livingCity: row.livingCity?.trim() || sensitive.livingCity?.trim() || '',
-        metCity: row.metCity?.trim() || sensitive.metCity?.trim() || '',
+        birthCity: resolveCityFacet(sensitive.birthCity, row.birthCity),
+        livingCity: resolveCityFacet(sensitive.livingCity, row.livingCity),
+        metCity: resolveCityFacet(sensitive.metCity, row.metCity),
         latitude: row.latitude,
         longitude: row.longitude,
         rating: row.rating,
@@ -316,7 +328,29 @@ export class LocalPinRepository {
     for (const remote of remotePins) {
       const local = await this.db.pins.get(remote.id);
       if (!local || remote.updatedAt > local.updatedAt) {
-        await this.db.pins.put({ ...remote, syncPending: false });
+        let birthCity = (remote.birthCity ?? '').trim();
+        let livingCity = (remote.livingCity ?? '').trim();
+        let metCity = (remote.metCity ?? '').trim();
+
+        // Hydrate plaintext Dexie city indexes from the synced encrypted envelope when Postgres returns blank strings
+        if (!birthCity && !livingCity && !metCity) {
+          try {
+            const decrypted = await this.crypto.decryptSensitiveFields(remote.encryptedSensitive);
+            birthCity = (decrypted.birthCity ?? '').trim();
+            livingCity = (decrypted.livingCity ?? '').trim();
+            metCity = (decrypted.metCity ?? '').trim();
+          } catch {
+            // Key mismatch on another device; preserve remote envelope intact
+          }
+        }
+
+        await this.db.pins.put({
+          ...remote,
+          birthCity,
+          livingCity,
+          metCity,
+          syncPending: false,
+        });
       }
     }
   }

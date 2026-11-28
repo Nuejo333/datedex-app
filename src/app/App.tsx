@@ -13,7 +13,12 @@ import {
 import type { Session, User, UserIdentity } from '@supabase/supabase-js';
 import { computeHudStats } from '../domain/analytics/pokedexStats';
 import { EMPTY_CITY_FILTER, type ActiveCityFilter } from '../domain/filters/pinCityFilters';
-import type { MapCoordinate, MapMarker, MapViewport } from '../domain/map/types';
+import type {
+  MapCoordinate,
+  MapMarker,
+  MapNationalityScope,
+  MapViewport,
+} from '../domain/map/types';
 import {
   isProSubscriptionActive,
   type AffiliateOffer,
@@ -97,6 +102,8 @@ function AppShell(): React.JSX.Element {
   const [adBannerDismissed, setAdBannerDismissed] = useState(false);
   const [interstitialOpen, setInterstitialOpen] = useState(false);
   const [cityFilter, setCityFilter] = useState<ActiveCityFilter>(EMPTY_CITY_FILTER);
+  const [mapNationalityScope, setMapNationalityScope] = useState<MapNationalityScope>('main');
+  const [selectedMapPinId, setSelectedMapPinId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<MapViewport>({ latitude: 20, longitude: 0, zoom: 1.8 });
   const [session, setSession] = useState<Session | null>(null);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
@@ -159,6 +166,8 @@ function AppShell(): React.JSX.Element {
     setImportOpen(false);
     setInterstitialOpen(false);
     setCityFilter(EMPTY_CITY_FILTER);
+    setMapNationalityScope('main');
+    setSelectedMapPinId(null);
     setActiveTab('map');
 
     // Wipe local IndexedDB tables, in-memory crypto keys, and user-specific storage caches
@@ -325,6 +334,9 @@ function AppShell(): React.JSX.Element {
     () =>
       pins.map((p) => ({
         id: p.id,
+        pinId: p.id,
+        nationalityRole: 'primary',
+        nationalities: p.nationalities,
         label: p.name,
         city: p.city,
         birthCity: p.birthCity,
@@ -735,14 +747,19 @@ function AppShell(): React.JSX.Element {
               <DatedexMap
                 markers={mapMarkers}
                 pins={pins}
-                selectedPinId={editingPin?.id ?? null}
+                selectedPinId={editingPin?.id ?? selectedMapPinId}
                 draftCoordinate={droppedCoord}
                 discreetMode={vaultSettings.discreetMode}
                 viewport={viewport}
                 cityFilter={cityFilter}
                 onCityFilterChange={setCityFilter}
+                nationalityScope={mapNationalityScope}
+                onNationalityScopeChange={setMapNationalityScope}
                 onViewportChange={setViewport}
                 onSelectMarker={(pinId) => {
+                  setSelectedMapPinId(pinId);
+                }}
+                onEditPin={(pinId) => {
                   const found = pins.find((p) => p.id === pinId) ?? null;
                   if (found) {
                     setEditingPin(found);

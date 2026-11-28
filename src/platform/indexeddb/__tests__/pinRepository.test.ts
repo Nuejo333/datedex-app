@@ -100,6 +100,51 @@ describe('LocalPinRepository', () => {
     expect(hydrated[0]?.livingCity).toBe('London');
     expect(hydrated[0]?.metCity).toBe('Madrid');
 
+    // Also verify raw merged row in Dexie hydrated city columns and newer edits override stale top-level values
+    const rawMerged = await repo2.listRawStoredPins();
+    expect(rawMerged[0]?.birthCity).toBe('Lyon');
+    expect(rawMerged[0]?.livingCity).toBe('London');
+    expect(rawMerged[0]?.metCity).toBe('Madrid');
+
+    // Edit on repo1 (clear metCity, update livingCity -> 'Paris') and sync to repo2
+    const existingId = hydrated[0]!.id;
+    await repo1.savePin({
+      id: existingId,
+      name: 'Camille',
+      age: 26,
+      nationalityCode: 'FR',
+      city: 'Lyon',
+      birthCity: 'Lyon',
+      livingCity: 'Paris',
+      metCity: '',
+      latitude: 45.764,
+      longitude: 4.8357,
+      rating: 4.5,
+      relationshipStatus: 'dating',
+      intimacyLevel: 'kiss',
+      metChannel: 'Hinge',
+      dateMet: '2026-09-12',
+      notes: 'Evening rooftop',
+      vaultLocked: false,
+      vaultAlias: '',
+    });
+
+    const updatedRaw = await repo1.listRawStoredPins();
+    await repo2.mergeRemotePins(
+      updatedRaw.map((row) => ({
+        ...row,
+        birthCity: '',
+        livingCity: '',
+        metCity: '',
+        updatedAt: '2099-01-01T00:00:00.000Z',
+        syncPending: false,
+      })),
+    );
+    const rehydrated = await repo2.listPins();
+    expect(rehydrated[0]?.birthCity).toBe('Lyon');
+    expect(rehydrated[0]?.livingCity).toBe('Paris');
+    expect(rehydrated[0]?.metCity).toBe('');
+
     await db1.delete();
     await db2.delete();
   });

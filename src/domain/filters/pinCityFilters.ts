@@ -135,6 +135,9 @@ export function filterPinsByCity<T extends PinCityFields>(
 
 /**
  * Filters pins or map markers using the shared UI `ActiveCityFilter` (`dimension` + `city`).
+ * When a specific dimension (`birthCity`, `livingCity`, `metCity`) is selected without a
+ * specific city name, filters to items that have a non-empty value for that dimension so
+ * switching modes immediately reflects matching contacts.
  * @template T
  * @param {readonly T[]} items - Pins or map markers to filter.
  * @param {ActiveCityFilter} active - Active UI city filter state.
@@ -144,7 +147,12 @@ export function filterByActiveCityFilter<T extends PinCityFields>(
   items: readonly T[],
   active: ActiveCityFilter,
 ): T[] {
-  if (!active.city.trim()) return [...items];
+  const trimmedCity = active.city.trim();
+  if (!trimmedCity) {
+    const dimension = active.dimension;
+    if (dimension === 'all') return [...items];
+    return items.filter((item) => normalizeGeoText(item[dimension] ?? '').length > 0);
+  }
   return filterPinsByCity(items, toCityFilterCriteria(active));
 }
 
