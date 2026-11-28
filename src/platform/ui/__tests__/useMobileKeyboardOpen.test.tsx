@@ -7,6 +7,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isEditableKeyboardElement, useMobileKeyboardOpen } from '../useMobileKeyboardOpen';
+import { computeVisualViewportBottomOffset } from '../useVisualViewportBottomOffset';
 
 function KeyboardProbe(): React.JSX.Element {
   const open = useMobileKeyboardOpen();
@@ -115,10 +116,44 @@ describe('useMobileKeyboardOpen', () => {
         globalThis.dispatchEvent(new Event('resize'));
       });
       expect(screen.getByTestId('keyboard-state')).toHaveTextContent('closed');
+      // 4. Mobile browser page/pinch zoom (scale > 1.0) shrinks visualViewport.height proportionally
+      // without opening a keyboard — normalized height stays ~844 so dock/+ button stay visible
+      act(() => {
+        Object.defineProperty(globalThis, 'innerWidth', { configurable: true, value: 390 });
+        Object.defineProperty(globalThis, 'innerHeight', { configurable: true, value: 844 });
+        mockVV.width = 390;
+        mockVV.height = 844;
+        (mockVV as { scale?: number }).scale = 1;
+        globalThis.dispatchEvent(new Event('resize'));
+      });
+      act(() => {
+        mockVV.width = 339;
+        mockVV.height = 734;
+        (mockVV as { scale?: number }).scale = 1.15;
+        for (const cb of vvListeners) cb();
+      });
+      expect(screen.getByTestId('keyboard-state')).toHaveTextContent('closed');
     } finally {
       Object.defineProperty(globalThis, 'visualViewport', { configurable: true, value: origVV });
       Object.defineProperty(globalThis, 'innerWidth', { configurable: true, value: origInnerW });
       Object.defineProperty(globalThis, 'innerHeight', { configurable: true, value: origInnerH });
     }
+  });
+
+  it('computes visualViewport bottom offset accurately across Safari toolbar shifts and zoom levels', () => {
+    expect(computeVisualViewportBottomOffset(844, null)).toBe(0);
+    expect(
+      computeVisualViewportBottomOffset(844, { height: 844, offsetTop: 0 }),
+    ).toBe(0);
+    expect(
+      computeVisualViewportBottomOffset(844, { height: 800, offsetTop: 10 }),
+    ).toBe(34);
+    // Ignores negative / sub-pixel deltas cleanly
+    expect(
+      computeVisualViewportBottomOffset(844, { height: 843.5, offsetTop: 0 }),
+    ).toBe(0);
+    expect(
+      computeVisualViewportBottomOffset(844, { height: 860, offsetTop: 0 }),
+    ).toBe(0);
   });
 });

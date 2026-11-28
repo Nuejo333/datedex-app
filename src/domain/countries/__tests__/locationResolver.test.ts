@@ -5,7 +5,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import { COUNTRY_BY_CODE, getCitiesForCountries, searchCountries } from '../countries';
-import { resolvePinLocation } from '../locationResolver';
+import {
+  resolvePinLocation,
+  reverseGeocodeOfflineCoordinate,
+} from '../locationResolver';
 
 describe('countries & locationResolver', () => {
   it('searches countries by ISO code or name and exposes flag, continent, and capital metadata', () => {
@@ -107,5 +110,26 @@ describe('countries & locationResolver', () => {
     expect(resolvedCannigione.region).toBe('Sardinia');
     expect(resolvedCannigione.latitude).toBeCloseTo(41.1086, 3);
     expect(resolvedCannigione.longitude).toBeCloseTo(9.4397, 3);
+  });
+
+  it('reverse-geocodes coordinates to nearest catalog city/town or clean coordinate fallback', () => {
+    const nearParis = reverseGeocodeOfflineCoordinate(48.8612, 2.3411);
+    expect(nearParis.isCatalogMatch).toBe(true);
+    expect(nearParis.city).toBe('Paris');
+    expect(nearParis.countryCode).toBe('FR');
+    expect(nearParis.latitude).toBeCloseTo(48.8612, 4);
+    expect(nearParis.longitude).toBeCloseTo(2.3411, 4);
+
+    const nearCannigione = reverseGeocodeOfflineCoordinate(41.1086, 9.4397);
+    expect(nearCannigione.isCatalogMatch).toBe(true);
+    expect(nearCannigione.city).toBe('Cannigione');
+    expect(nearCannigione.countryCode).toBe('IT');
+
+    // Mid-Atlantic point far from any catalog city falls back cleanly to formatted lat/lng
+    const midOcean = reverseGeocodeOfflineCoordinate(35.1234, -40.5678);
+    expect(midOcean.isCatalogMatch).toBe(false);
+    expect(midOcean.city).toBe('35.12, -40.57');
+    expect(midOcean.latitude).toBeCloseTo(35.1234, 4);
+    expect(midOcean.longitude).toBeCloseTo(-40.5678, 4);
   });
 });

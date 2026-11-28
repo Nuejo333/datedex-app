@@ -47,6 +47,12 @@ interface MockMapInstance {
   flyTo: ReturnType<typeof vi.fn>;
   zoomIn: ReturnType<typeof vi.fn>;
   zoomOut: ReturnType<typeof vi.fn>;
+  resize: ReturnType<typeof vi.fn>;
+  unproject: ReturnType<typeof vi.fn>;
+  dragPan: {
+    enable: ReturnType<typeof vi.fn>;
+    disable: ReturnType<typeof vi.fn>;
+  };
   remove: ReturnType<typeof vi.fn>;
 }
 
@@ -156,6 +162,15 @@ vi.mock('mapbox-gl', () => {
     });
     zoomIn = vi.fn();
     zoomOut = vi.fn();
+    resize = vi.fn();
+    unproject = vi.fn((point: [number, number]) => ({
+      lng: Number((point[0] * 0.1 - 10).toFixed(5)),
+      lat: Number((55 - point[1] * 0.1).toFixed(5)),
+    }));
+    dragPan = {
+      enable: vi.fn(),
+      disable: vi.fn(),
+    };
     remove = vi.fn();
   }
 
@@ -208,6 +223,7 @@ vi.mock('mapbox-gl', () => {
 
 import {
   DatedexMap,
+  MAP_LONG_PRESS_DURATION_MS,
   clusterMapMarkers,
   extractPinInitials,
   spiderfyCoLocatedPins,
@@ -1144,5 +1160,207 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
     expect(parisEl.style.visibility).toBe('hidden');
     expect(parisEl.style.opacity).toBe('0');
     expect(parisEl.style.pointerEvents).toBe('none');
+  });
+
+  it('calls map.resize() on visualViewport resize/scroll and window resize and renders zoom-safe filter classes', () => {
+    const vvListeners: Record<string, Set<() => void>> = {
+      resize: new Set(),
+      scroll: new Set(),
+    };
+    const mockVV = {
+      width: 390,
+      height: 844,
+      offsetTop: 0,
+      scale: 1,
+      addEventListener: vi.fn((event: string, cb: () => void) => {
+        vvListeners[event]?.add(cb);
+      }),
+      removeEventListener: vi.fn((event: string, cb: () => void) => {
+        vvListeners[event]?.delete(cb);
+      }),
+    };
+    const origVV = globalThis.visualViewport;
+    Object.defineProperty(globalThis, 'visualViewport', { configurable: true, value: mockVV });
+
+    try {
+      const { unmount } = render(
+        <DatedexMap
+          markers={SAMPLE_MARKERS}
+          pins={SAMPLE_PINS}
+          discreetMode={false}
+          viewport={{ latitude: 47, longitude: 6, zoom: 7 }}
+          onViewportChange={vi.fn()}
+          onSelectMarker={vi.fn()}
+          onMapClick={vi.fn()}
+        />,
+      );
+
+      const map = latestMap();
+      const filterBar = screen.getByTestId('map-city-filter');
+      expect(filterBar.className).toContain('flex-wrap');
+      expect(filterBar.className).toContain('min-w-0');
+      expect(filterBar.className).toContain('overflow-hidden');
+
+      act(() => {
+        for (const cb of vvListeners.resize!) cb();
+        for (const cb of vvListeners.scroll!) cb();
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(map.resize).toHaveBeenCalledTimes(3);
+
+      unmount();
+      expect(mockVV.removeEventListener).toHaveBeenCalledWith('resize', expect.any(Function));
+      expect(mockVV.removeEventListener).toHaveBeenCalledWith('scroll', expect.any(Function));
+    } finally {
+      Object.defineProperty(globalThis, 'visualViewport', { configurable: true, value: origVV });
+    }
+  });
+
+  it('requires strictly >3s hold on empty map canvas without moving >8px to trigger onMapClick with unprojected coordinate', () => {
+    vi.useFakeTimers();
+    const onMapClick = vi.fn();
+
+    try {
+      render(
+        <DatedexMap
+          markers={SAMPLE_MARKERS}
+          pins={SAMPLE_PINS}
+          discreetMode={false}
+          viewport={{ latitude: 47, longitude: 6, zoom: 7 }}
+          onViewportChange={vi.fn()}
+          onSelectMarker={vi.fn()}
+          onMapClick={onMapClick}
+        />,
+      );
+
+      const canvas = screen.getByTestId('mapbox-canvas');
+      vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 390,
+        bottom: 700,
+        width: 390,
+        height: 700,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      // 1. Short hold (< 3000ms) cancelled on release -> must NOT open modal
+      fireEvent.mouseDown(canvas, { clientX: 120, clientY: 160, button: 0 });
+      act(() => {
+        vi.advanceTimersByTime(2500);
+      });
+      fireEvent.mouseUp(window);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(onMapClick).not.toHaveBeenCalled();
+
+      // 2. Hold moved > 8px -> must cancel and NOT trigger onMapClick
+      fireEvent.mouseDown(canvas, { clientX: 120, clientY: 160, button: 0 });
+      act(() => {
+        vi.advanceTimersByTime(1500);
+      });
+      fireEvent.mouseMove(window, { clientX: 140, clientY: 160 });
+      act(() => {
+        vi.advanceTimersByTime(2500);
+      });
+      expect(onMapClick).not.toHaveBeenCalled();
+
+      // 3. Steady hold > 3000ms -> triggers onMapClick with exact unprojected coordinates
+      fireEvent.mouseDown(canvas, { clientX: 123.5, clientY: 61.4, button: 0 });
+      act(() => {
+        vi.advanceTimersByTime(MAP_LONG_PRESS_DURATION_MS);
+      });
+      expect(onMapClick).toHaveBeenCalledTimes(1);
+      // MockMap unproject([123.5, 61.4]) => lng = 2.35, lat = 48.86
+      expect(onMapClick).toHaveBeenCalledWith({
+        latitude: 48.86,
+        longitude: 2.35,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('activates pin repositioning after >3s hold on an existing pin, drags live, commits on release, and supports Cancel', () => {
+    vi.useFakeTimers();
+    const onRepositionPin = vi.fn();
+    const onSelectMarker = vi.fn();
+
+    try {
+      render(
+        <DatedexMap
+          markers={SAMPLE_MARKERS}
+          pins={SAMPLE_PINS}
+          discreetMode={false}
+          viewport={{ latitude: 47, longitude: 6, zoom: 7 }}
+          onViewportChange={vi.fn()}
+          onSelectMarker={onSelectMarker}
+          onMapClick={vi.fn()}
+          onRepositionPin={onRepositionPin}
+        />,
+      );
+
+      const map = latestMap();
+      const canvas = screen.getByTestId('mapbox-canvas');
+      vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 390,
+        bottom: 700,
+        width: 390,
+        height: 700,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      const firstPinId = SAMPLE_PINS[0]!.id;
+      const pinEl = screen.getByTestId(`map-pin-${firstPinId}`);
+
+      // Hold > 3s on existing pin -> enters repositioning mode, disables map dragPan, shows banner
+      fireEvent.mouseDown(pinEl, { clientX: 192, clientY: 95, button: 0 });
+      act(() => {
+        vi.advanceTimersByTime(MAP_LONG_PRESS_DURATION_MS);
+      });
+
+      expect(map.dragPan.disable).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('map-reposition-banner')).toBeInTheDocument();
+      expect(screen.getByTestId(`map-pin-${firstPinId}`)).toHaveAttribute(
+        'data-repositioning',
+        'true',
+      );
+      expect(onSelectMarker).not.toHaveBeenCalled();
+
+      // Drag pointer across canvas and release -> commits new coordinates and re-enables dragPan
+      fireEvent.mouseMove(window, { clientX: 123.5, clientY: 61.4 });
+      fireEvent.mouseUp(window);
+
+      expect(map.dragPan.enable).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('map-reposition-banner')).not.toBeInTheDocument();
+      expect(onRepositionPin).toHaveBeenCalledTimes(1);
+      expect(onRepositionPin).toHaveBeenCalledWith({
+        pinId: firstPinId,
+        coordinate: { latitude: 48.86, longitude: 2.35 },
+        dimension: 'all',
+      });
+
+      // Hold > 3s again and lift in place, then click Cancel -> aborts without calling onRepositionPin
+      const pinElAfter = screen.getByTestId(`map-pin-${firstPinId}`);
+      fireEvent.mouseDown(pinElAfter, { clientX: 123.5, clientY: 61.4, button: 0 });
+      act(() => {
+        vi.advanceTimersByTime(MAP_LONG_PRESS_DURATION_MS);
+      });
+      fireEvent.mouseUp(window);
+      expect(screen.getByTestId('map-reposition-banner')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('map-reposition-cancel'));
+      expect(screen.queryByTestId('map-reposition-banner')).not.toBeInTheDocument();
+      expect(onRepositionPin).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

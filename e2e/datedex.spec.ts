@@ -594,4 +594,189 @@ test.describe('Datédex Mobile PWA E2E', () => {
       await expect(pinLocator).toHaveCSS('visibility', 'hidden');
     }
   });
+
+  test('keeps bottom dock, + button, and map filters aligned across browser page zoom levels (85%, 100%, 115%)', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    const mapRegion = page.getByRole('region', { name: 'Datédex Monochrome 3D Map' });
+    await expect(mapRegion).toBeVisible();
+
+    const filterBar = page.getByTestId('map-city-filter');
+    const dock = page.getByTestId('floating-dock');
+    const addBtn = page.getByTestId('floating-add-button');
+
+    for (const zoomPercent of [85, 100, 115]) {
+      await page.evaluate((pct) => {
+        document.documentElement.style.zoom = `${pct}%`;
+        window.dispatchEvent(new Event('resize'));
+      }, zoomPercent);
+      await page.waitForTimeout(150);
+
+      await expect(filterBar).toBeVisible();
+      await expect(dock).toBeVisible();
+      await expect(addBtn).toBeVisible();
+      await expect(dock).toHaveAttribute('data-keyboard-hidden', 'false');
+      await expect(addBtn).toHaveAttribute('data-keyboard-hidden', 'false');
+
+      const layout = await page.evaluate(() => {
+        const filterRect = document
+          .querySelector('[data-testid="map-city-filter"]')
+          ?.getBoundingClientRect();
+        const dockRect = document
+          .querySelector('[data-testid="floating-dock"]')
+          ?.getBoundingClientRect();
+        const addRect = document
+          .querySelector('[data-testid="floating-add-button"]')
+          ?.getBoundingClientRect();
+        return {
+          vw: document.documentElement.clientWidth,
+          vh: document.documentElement.clientHeight,
+          filterRect: filterRect
+            ? {
+                left: filterRect.left,
+                right: filterRect.right,
+                width: filterRect.width,
+              }
+            : null,
+          dockRect: dockRect
+            ? {
+                top: dockRect.top,
+                bottom: dockRect.bottom,
+                left: dockRect.left,
+                right: dockRect.right,
+              }
+            : null,
+          addRect: addRect
+            ? {
+                top: addRect.top,
+                bottom: addRect.bottom,
+                left: addRect.left,
+                right: addRect.right,
+              }
+            : null,
+        };
+      });
+
+      expect(layout.filterRect).not.toBeNull();
+      expect(layout.dockRect).not.toBeNull();
+      expect(layout.addRect).not.toBeNull();
+
+      // Filter pill fits within viewport without horizontal overflow/clipping
+      expect(layout.filterRect!.left).toBeGreaterThanOrEqual(0);
+      expect(layout.filterRect!.right).toBeLessThanOrEqual(layout.vw + 2);
+
+      // Dock fits within viewport width and sits cleanly above bottom edge
+      expect(layout.dockRect!.left).toBeGreaterThanOrEqual(0);
+      expect(layout.dockRect!.right).toBeLessThanOrEqual(layout.vw + 2);
+
+      // Floating + button stays strictly above the floating dock with zero vertical overlap
+      expect(layout.addRect!.bottom).toBeLessThanOrEqual(layout.dockRect!.top + 1);
+    }
+
+    // Restore 100% zoom cleanly
+    await page.evaluate(() => {
+      document.documentElement.style.zoom = '100%';
+    });
+  });
+
+  test('supports >3s long-press on empty map to pre-fill New Connection cities and >3s long-press on an existing pin to drag and persist its new position', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    const mapRegion = page.getByRole('region', { name: 'Datédex Monochrome 3D Map' });
+    await expect(mapRegion).toBeVisible();
+
+    const canvas = page
+      .getByTestId('mapbox-canvas')
+      .or(page.getByTestId('mapbox-missing-token-fallback'));
+    await expect(canvas).toBeVisible();
+
+    const canvasBox = await canvas.boundingBox();
+    expect(canvasBox).not.toBeNull();
+    const holdX = Math.round(canvasBox!.x + canvasBox!.width * 0.52);
+    const holdY = Math.round(canvasBox!.y + canvasBox!.height * 0.42);
+
+    // 1. Short hold (< 3s) on empty map must NOT open New Connection modal
+    await page.mouse.move(holdX, holdY);
+    await page.mouse.down();
+    await page.waitForTimeout(900);
+    await page.mouse.up();
+    await expect(page.getByRole('heading', { name: 'New Connection' })).toHaveCount(0);
+
+    // 2. Long-press (> 3s) on empty map opens New Connection modal with cities pre-populated from held position
+    await page.mouse.move(holdX, holdY);
+    await page.mouse.down();
+    await page.waitForTimeout(3200);
+    await page.mouse.up();
+
+    await expect(page.getByRole('heading', { name: 'New Connection' })).toBeVisible();
+    const birthCityVal = await page.getByRole('combobox', { name: 'City Where They Were Born' }).inputValue();
+    const livingCityVal = await page.getByRole('combobox', { name: 'City Where They Live' }).inputValue();
+    const metCityVal = await page.getByRole('combobox', { name: 'City Where We Met' }).inputValue();
+    expect(birthCityVal.trim().length).toBeGreaterThan(0);
+    expect(livingCityVal).toBe(birthCityVal);
+    expect(metCityVal).toBe(birthCityVal);
+
+    // Save this connection pinned at the held location (front hemisphere, visible on globe)
+    await page.getByLabel('Name *').fill('Camille Laurent');
+    await page.getByRole('button', { name: 'Save #1' }).click();
+    await expect(page.getByTestId('hud-dates')).toHaveText('1');
+    const dismissInterstitial = page.getByRole('button', { name: 'Dismiss sponsored modal' });
+    if (await dismissInterstitial.isVisible()) {
+      await dismissInterstitial.click();
+    }
+
+    // 3. Long-press (> 3s) on the existing pin enters reposition mode, drags to a new position, and persists across reload
+    const pinLocator = mapRegion.locator('[data-pin-shape="teardrop"]').first();
+    await expect(pinLocator).toBeVisible();
+    const initialLat = Number(await pinLocator.getAttribute('data-lat'));
+    const initialLng = Number(await pinLocator.getAttribute('data-lng'));
+
+    const pinBox = await pinLocator.boundingBox();
+    expect(pinBox).not.toBeNull();
+    const pinCenterX = pinBox!.x + pinBox!.width / 2;
+    const pinCenterY = pinBox!.y + pinBox!.height / 2;
+    const dragTargetX = Math.max(
+      canvasBox!.x + 48,
+      Math.min(canvasBox!.x + canvasBox!.width - 48, pinCenterX - 65),
+    );
+    const dragTargetY = Math.max(
+      canvasBox!.y + 160,
+      Math.min(canvasBox!.y + canvasBox!.height - 200, pinCenterY + 55),
+    );
+
+    await page.mouse.move(pinCenterX, pinCenterY);
+    await page.mouse.down();
+    await page.waitForTimeout(3200);
+
+    // Active repositioning visual feedback & banner appear
+    await expect(page.getByTestId('map-reposition-banner')).toBeVisible();
+    await expect(pinLocator).toHaveAttribute('data-repositioning', 'true');
+
+    // Drag to new position and release to persist
+    await page.mouse.move(dragTargetX, dragTargetY, { steps: 6 });
+    await page.mouse.up();
+
+    await expect(page.getByTestId('map-reposition-banner')).toHaveCount(0);
+    await expect
+      .poll(async () => {
+        const nextLat = Number(await pinLocator.getAttribute('data-lat'));
+        const nextLng = Number(await pinLocator.getAttribute('data-lng'));
+        return Math.hypot(nextLat - initialLat, nextLng - initialLng);
+      })
+      .toBeGreaterThan(0.5);
+
+    const movedLat = Number(await pinLocator.getAttribute('data-lat'));
+    const movedLng = Number(await pinLocator.getAttribute('data-lng'));
+
+    // Reload and confirm new position persisted in IndexedDB
+    await page.reload();
+    const reloadedPin = mapRegion.locator('[data-pin-shape="teardrop"]').first();
+    await expect(reloadedPin).toBeVisible();
+    expect(Number(await reloadedPin.getAttribute('data-lat'))).toBeCloseTo(movedLat, 2);
+    expect(Number(await reloadedPin.getAttribute('data-lng'))).toBeCloseTo(movedLng, 2);
+  });
 });

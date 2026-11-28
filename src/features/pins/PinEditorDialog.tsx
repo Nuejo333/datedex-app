@@ -36,7 +36,10 @@ import {
   previewChronologicalEntryNumber,
 } from '../../domain/analytics/chronology';
 import { COUNTRIES, COUNTRY_BY_CODE } from '../../domain/countries/countries';
-import { resolvePinLocation } from '../../domain/countries/locationResolver';
+import {
+  resolvePinLocation,
+  reverseGeocodeOfflineCoordinate,
+} from '../../domain/countries/locationResolver';
 import type { MapCoordinate } from '../../domain/map/types';
 import {
   CANONICAL_INTIMACY_LEVELS,
@@ -169,6 +172,7 @@ export function PinEditorDialog({
   const savedRef = useRef(false);
   const draftPinIdRef = useRef<string>('');
   const firstIntimateDateManualRef = useRef(false);
+  const droppedCityRef = useRef<string | null>(null);
 
   const handleDialogClose = (): void => {
     // Clean up unsaved local media uploads if user dismissed a brand-new connection
@@ -257,6 +261,7 @@ export function PinEditorDialog({
 
     if (initialPin) {
       draftPinIdRef.current = initialPin.id;
+      droppedCityRef.current = null;
       const roots =
         initialPin.nationalities && initialPin.nationalities.length > 0
           ? initialPin.nationalities
@@ -334,10 +339,23 @@ export function PinEditorDialog({
     setMindVote(7);
     setAestheticVote(7);
 
-    setNationalities(['IT']);
-    setBirthCity('');
-    setLivingCity('');
-    setMetCity('');
+    if (droppedCoordinate) {
+      const reversed = reverseGeocodeOfflineCoordinate(
+        droppedCoordinate.latitude,
+        droppedCoordinate.longitude,
+      );
+      droppedCityRef.current = reversed.city;
+      setNationalities([reversed.countryCode]);
+      setBirthCity(reversed.city);
+      setLivingCity(reversed.city);
+      setMetCity(reversed.city);
+    } else {
+      droppedCityRef.current = null;
+      setNationalities(['IT']);
+      setBirthCity('');
+      setLivingCity('');
+      setMetCity('');
+    }
 
     setDateMet(getTodayIsoDate());
     setMetChannel('Hinge');
@@ -367,7 +385,7 @@ export function PinEditorDialog({
     return () => {
       active = false;
     };
-  }, [open, initialPin, datingPreference]);
+  }, [open, initialPin, datingPreference, droppedCoordinate]);
 
   // Dismiss emoji picker popover on outside pointerdown or Escape key
   useEffect(() => {
@@ -424,16 +442,29 @@ export function PinEditorDialog({
     return firstImg?.dataUrl ?? legacyPhotoDataUrl;
   }, [mediaItems, legacyPhotoDataUrl]);
 
-  // Pin coordinate & default city resolution hierarchy: birthCity -> Main Roots capital -> secondary roots
-  const resolvedLocation = useMemo(
-    () =>
-      resolvePinLocation({
-        birthCity,
-        nationalities,
-        fallbackCoordinate: droppedCoordinate,
-      }),
-    [birthCity, nationalities, droppedCoordinate],
-  );
+  // Pin coordinate & default city resolution hierarchy: birthCity -> Main Roots capital -> secondary roots.
+  // Preserves exact map-held coordinates when the user keeps the pre-populated dropped city.
+  const resolvedLocation = useMemo(() => {
+    const base = resolvePinLocation({
+      birthCity,
+      nationalities,
+      fallbackCoordinate: droppedCoordinate,
+    });
+    if (
+      !initialPin &&
+      droppedCoordinate &&
+      droppedCityRef.current &&
+      birthCity.trim() === droppedCityRef.current
+    ) {
+      return {
+        ...base,
+        city: droppedCityRef.current,
+        latitude: droppedCoordinate.latitude,
+        longitude: droppedCoordinate.longitude,
+      };
+    }
+    return base;
+  }, [birthCity, nationalities, droppedCoordinate, initialPin]);
 
   const primaryCapitalName = useMemo(() => {
     const primaryCode = nationalities[0] ?? '';

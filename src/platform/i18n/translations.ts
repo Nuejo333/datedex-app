@@ -120,6 +120,8 @@ export const en = {
   'map.previewMet': 'Met',
   'map.previewAge': '{age}y',
   'map.previewPrivateLocation': 'Private Location',
+  'map.repositioningBanner': 'Repositioning pin — drag or tap new location',
+  'map.repositioningCancelAria': 'Cancel pin repositioning',
 
   // Pokédex Dashboard
   'pokedex.worldCoverage': 'World Coverage',
@@ -670,6 +672,8 @@ export const it: TranslationDictionary = {
   'map.previewMet': 'Incontro',
   'map.previewAge': '{age}a',
   'map.previewPrivateLocation': 'Posizione Privata',
+  'map.repositioningBanner': 'Spostamento pin — trascina o tocca la nuova posizione',
+  'map.repositioningCancelAria': 'Annulla spostamento pin',
 
   // Pokédex Dashboard
   'pokedex.worldCoverage': 'Copertura Mondiale',
@@ -1212,6 +1216,8 @@ export const es: TranslationDictionary = {
   'map.previewMet': 'Cita',
   'map.previewAge': '{age}a',
   'map.previewPrivateLocation': 'Ubicación Privada',
+  'map.repositioningBanner': 'Moviendo pin — arrastra o toca la nueva ubicación',
+  'map.repositioningCancelAria': 'Cancelar movimiento de pin',
 
   // Pokédex Dashboard
   'pokedex.worldCoverage': 'Cobertura Mundial',

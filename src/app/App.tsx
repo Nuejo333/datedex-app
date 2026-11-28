@@ -12,7 +12,12 @@ import {
 } from 'lucide-react';
 import type { Session, User, UserIdentity } from '@supabase/supabase-js';
 import { computeHudStats } from '../domain/analytics/pokedexStats';
-import { EMPTY_CITY_FILTER, type ActiveCityFilter } from '../domain/filters/pinCityFilters';
+import { reverseGeocodeOfflineCoordinate } from '../domain/countries/locationResolver';
+import {
+  EMPTY_CITY_FILTER,
+  type ActiveCityFilter,
+  type CityFilterDimension,
+} from '../domain/filters/pinCityFilters';
 import type {
   MapCoordinate,
   MapMarker,
@@ -63,6 +68,7 @@ import {
 } from '../platform/supabase/sync';
 import { useAutoCenterFocusedField } from '../platform/ui/useAutoCenterFocusedField';
 import { useMobileKeyboardOpen } from '../platform/ui/useMobileKeyboardOpen';
+import { useVisualViewportBottomOffset } from '../platform/ui/useVisualViewportBottomOffset';
 const DatedexMap = lazy(() =>
   import('../features/map/components/DatedexMap').then((mod) => ({ default: mod.DatedexMap })),
 );
@@ -114,6 +120,7 @@ function AppShell(): React.JSX.Element {
   const [affiliates, setAffiliates] = useState<AffiliateOffer[]>([]);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const isKeyboardOpen = useMobileKeyboardOpen();
+  useVisualViewportBottomOffset(isKeyboardOpen);
   useAutoCenterFocusedField(mainScrollRef, activeTab !== 'map' && !editorOpen);
 
   // Reset per-page sponsor dismissal whenever the user navigates to another tab or full-screen view
@@ -437,6 +444,48 @@ function AppShell(): React.JSX.Element {
     }
     await refreshLocalState();
   };
+
+  const handleRepositionPin = useCallback(
+    async (payload: {
+      pinId: string;
+      coordinate: MapCoordinate;
+      dimension: CityFilterDimension;
+    }): Promise<void> => {
+      const existing = pins.find((p) => p.id === payload.pinId);
+      if (!existing) return;
+
+      const reversed = reverseGeocodeOfflineCoordinate(
+        payload.coordinate.latitude,
+        payload.coordinate.longitude,
+      );
+      const isPrimaryDimension =
+        payload.dimension === 'all' || payload.dimension === 'birthCity';
+
+      // Update the city field matching the active map dimension and persist exact new coordinates
+      const nextBirthCity = isPrimaryDimension ? reversed.city : existing.birthCity;
+      const nextLivingCity =
+        payload.dimension === 'livingCity' ? reversed.city : existing.livingCity;
+      const nextMetCity = payload.dimension === 'metCity' ? reversed.city : existing.metCity;
+      const nextCity = isPrimaryDimension ? reversed.city : existing.city;
+      const shouldUpdateCoords = isPrimaryDimension || !reversed.isCatalogMatch;
+
+      await localPinRepository.savePin({
+        ...existing,
+        city: nextCity,
+        birthCity: nextBirthCity,
+        livingCity: nextLivingCity,
+        metCity: nextMetCity,
+        latitude: shouldUpdateCoords ? reversed.latitude : existing.latitude,
+        longitude: shouldUpdateCoords ? reversed.longitude : existing.longitude,
+      });
+
+      if (session?.user) {
+        void syncEncryptedPinsWithCloud(session.user.id, localPinRepository);
+      }
+      await refreshLocalState();
+    },
+    [pins, session, refreshLocalState],
+  );
 
   const updateVault = async (patch: Partial<VaultSettings>): Promise<void> => {
     const next = await localPinRepository.saveVaultSettings({
@@ -772,11 +821,14 @@ function AppShell(): React.JSX.Element {
                   setDroppedCoord(coord);
                   setEditorOpen(true);
                 }}
+                onRepositionPin={(payload) => {
+                  void handleRepositionPin(payload);
+                }}
               />
             </Suspense>
             {affiliates.some((offer) => offer.placement === 'map_drawer') &&
               !vaultSettings.discreetMode && (
-                <div className="pointer-events-none absolute inset-x-3 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+9rem)] z-20 mx-auto max-w-2xl">
+                <div className="pointer-events-none absolute inset-x-3 bottom-[calc(max(1rem,env(safe-area-inset-bottom,0px))+var(--dd-vv-bottom,0px)+9rem)] z-20 mx-auto max-w-2xl">
                   <div className="pointer-events-auto">
                     <AffiliateSlot
                       offers={affiliates}
@@ -810,7 +862,7 @@ function AppShell(): React.JSX.Element {
         )}
       </main>
 
-      {/* One-handed Floating Add Button on bottom-left (hidden while mobile keyboard is open) */}
+      {/* One-handed Floating Add Button on bottom-left (zoom- & visualViewport-safe, hidden while mobile keyboard is open) */}
       <button
         type="button"
         data-testid="floating-add-button"
@@ -823,24 +875,24 @@ function AppShell(): React.JSX.Element {
           setDroppedCoord(null);
           setEditorOpen(true);
         }}
-        className={`fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.75rem)] left-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-red-600 text-white shadow-xl shadow-red-600/30 ring-1 ring-white/15 transition-all duration-150 hover:scale-105 hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+        className={`fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom,0px))+var(--dd-vv-bottom,0px)+4.75rem)] left-4 z-40 flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-red-600 text-white shadow-xl shadow-red-600/30 ring-1 ring-white/15 transition-all duration-150 hover:scale-105 hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
           isKeyboardOpen ? 'pointer-events-none invisible translate-y-4 opacity-0' : 'visible opacity-100'
         }`}
       >
         <Plus className="h-6 w-6" aria-hidden="true" />
       </button>
 
-      {/* Floating Monochrome Pill Bottom Navigation Dock (hidden while mobile keyboard is open) */}
+      {/* Floating Monochrome Pill Bottom Navigation Dock (zoom- & visualViewport-safe, hidden while mobile keyboard is open) */}
       <nav
         aria-label={t('app.primaryNavAria')}
         data-testid="floating-dock"
         data-keyboard-hidden={isKeyboardOpen ? 'true' : 'false'}
         aria-hidden={isKeyboardOpen || undefined}
-        className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-30 -translate-x-1/2 rounded-full border border-white/15 bg-[#080808]/90 p-1.5 shadow-2xl shadow-black/80 ring-1 ring-white/5 backdrop-blur-xl transition-all duration-150 ${
+        className={`fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom,0px))+var(--dd-vv-bottom,0px))] left-1/2 z-30 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 rounded-full border border-white/15 bg-[#080808]/90 p-1.5 shadow-2xl shadow-black/80 ring-1 ring-white/5 backdrop-blur-xl transition-all duration-150 ${
           isKeyboardOpen ? 'pointer-events-none invisible translate-y-4 opacity-0' : 'visible opacity-100'
         }`}
       >
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -851,14 +903,14 @@ function AppShell(): React.JSX.Element {
                 tabIndex={isKeyboardOpen ? -1 : undefined}
                 onClick={() => setActiveTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`inline-flex min-w-[78px] flex-col items-center justify-center gap-0.5 rounded-full px-3.5 py-1.5 text-[11px] font-medium transition ${
+                className={`inline-flex min-w-[68px] shrink flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium transition sm:min-w-[78px] sm:px-3.5 ${
                   isActive
                     ? 'bg-red-600/20 text-white ring-1 ring-red-500/60'
                     : 'text-neutral-400 hover:bg-white/5 hover:text-white'
                 }`}
               >
-                <Icon className="h-4 w-4" aria-hidden="true" />
-                <span>{item.label}</span>
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}

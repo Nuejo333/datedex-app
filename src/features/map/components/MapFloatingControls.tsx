@@ -40,8 +40,9 @@ export function MapFloatingControls({
   onLocateOrRecenter,
 }: MapFloatingControlsProps): React.JSX.Element {
   const { t } = useTranslation();
-  // Safe-area clearance ensures controls never collide with the mobile bottom dock or Mapbox attribution
-  const rightStackBottomClass = 'bottom-[calc(env(safe-area-inset-bottom,0px)+5.25rem)]';
+  // Safe-area + visualViewport clearance keeps controls above the mobile dock across browser page zoom levels
+  const rightStackBottomClass =
+    'bottom-[calc(max(0.75rem,env(safe-area-inset-bottom,0px))+var(--dd-vv-bottom,0px)+5.25rem)]';
 
   return (
     <div

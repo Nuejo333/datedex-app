@@ -22,7 +22,12 @@ import {
   getMarkerPinId,
   resolveMarkersForCityDimension,
 } from '../../../domain/map/nationalityScope';
-import type { MapMarker, MapNationalityScope, MapProviderProps } from '../../../domain/map/types';
+import type {
+  MapCoordinate,
+  MapMarker,
+  MapNationalityScope,
+  MapProviderProps,
+} from '../../../domain/map/types';
 import type { DecryptedPin } from '../../../domain/models/pin';
 import { maskPinForDiscreet, type DisplayPin } from '../../../domain/vault/masking';
 import { useTranslation } from '../../../platform/i18n/LanguageContext';
@@ -41,9 +46,21 @@ import { MapFloatingControls } from './MapFloatingControls';
 import { MapPinPreviewCard } from './MapPinPreviewCard';
 
 /**
+ * Payload emitted when a user long-presses (>3s) an existing pin and drags/moves it to a new coordinate.
+ */
+export interface PinRepositionPayload {
+  /** Owning `DecryptedPin.id` of the repositioned pin. */
+  pinId: string;
+  /** Final WGS84 coordinate where the pin was placed. */
+  coordinate: MapCoordinate;
+  /** Active Map city filter dimension so the matching city field is updated. */
+  dimension: CityFilterDimension;
+}
+
+/**
  * Extended props for `DatedexMap`, strictly satisfying `MapProviderProps` (`IMapProvider`)
  * while supporting full pin masking via `maskPinForDiscreet`, dual-nationality scope,
- * and quick-edit callbacks from the compact square contact preview card.
+ * long-press pin repositioning, and quick-edit callbacks from the compact square contact preview card.
  */
 export interface DatedexMapProps extends MapProviderProps {
   /** Optional full decrypted pins used by `maskPinForDiscreet` for vault aliases & preview cards. */
@@ -58,6 +75,8 @@ export interface DatedexMapProps extends MapProviderProps {
   onNationalityScopeChange?: (next: MapNationalityScope) => void;
   /** Optional callback triggered from the square contact preview card's `Edit / Details` button. */
   onEditPin?: (pinId: string) => void;
+  /** Optional callback triggered when the user long-presses (>3s) and drags/moves an existing pin. */
+  onRepositionPin?: (payload: PinRepositionPayload) => void;
   /** Optional token override; defaults strictly to `import.meta.env.VITE_MAPBOX_ACCESS_TOKEN`. */
   accessToken?: string;
 }
@@ -104,8 +123,31 @@ interface MountedMarkerHandle {
   longitude: number;
   marker: mapboxgl.Marker;
   element: HTMLElement;
-  onClick: () => void;
+  cleanup: () => void;
 }
+
+interface RepositioningPinState {
+  markerId: string;
+  pinId: string;
+  originLatitude: number;
+  originLongitude: number;
+  latitude: number;
+  longitude: number;
+  isPointerDragging: boolean;
+  hasMoved: boolean;
+}
+
+interface ActiveHoldSession {
+  timerId: ReturnType<typeof setTimeout>;
+  startX: number;
+  startY: number;
+  cleanup: () => void;
+}
+
+/** Minimum continuous press-and-hold duration (strictly > 3 seconds) to trigger map/pin long-press actions. */
+export const MAP_LONG_PRESS_DURATION_MS = 3001;
+/** Maximum pointer movement (CSS pixels) allowed during a long-press before cancelling. */
+export const MAP_LONG_PRESS_MOVE_TOLERANCE_PX = 8;
 
 const DEFAULT_GLOBE_CENTER: [number, number] = [0, 20];
 const CLUSTER_DISABLE_ZOOM = 15;
@@ -113,6 +155,46 @@ const CLUSTER_EXPANSION_MAX_ZOOM = 16;
 const SPIDERFY_CO_LOCATED_THRESHOLD_DEG = 0.0008;
 const SPIDERFY_LINES_SOURCE_ID = 'datedex-spiderfy-lines';
 const SPIDERFY_LINES_LAYER_ID = 'datedex-spiderfy-lines-layer';
+
+function extractClientPoint(
+  event: Event,
+): { clientX: number; clientY: number } | null {
+  if ('touches' in event) {
+    const touchEvent = event as TouchEvent;
+    const touch = touchEvent.touches[0] ?? touchEvent.changedTouches[0];
+    if (touch) {
+      return { clientX: touch.clientX, clientY: touch.clientY };
+    }
+    return null;
+  }
+  if ('clientX' in event && 'clientY' in event) {
+    const mouseEvent = event as MouseEvent;
+    return { clientX: mouseEvent.clientX, clientY: mouseEvent.clientY };
+  }
+  return null;
+}
+
+function isPrimaryPointerAction(event: Event): boolean {
+  if ('touches' in event) {
+    return (event as TouchEvent).touches.length <= 1;
+  }
+  if ('button' in event) {
+    return (event as MouseEvent).button === 0;
+  }
+  return true;
+}
+
+function clampCoordinate(latitude: number, longitude: number): MapCoordinate {
+  const clampedLat = Math.max(-85, Math.min(85, latitude));
+  let normalizedLng = ((longitude + 180) % 360 + 360) % 360 - 180;
+  if (normalizedLng === -180 && longitude > 0) {
+    normalizedLng = 180;
+  }
+  return {
+    latitude: Number(clampedLat.toFixed(5)),
+    longitude: Number(normalizedLng.toFixed(5)),
+  };
+}
 
 function shouldUpdateClusterZoom(prevZoom: number, nextZoom: number): boolean {
   if ((prevZoom < 4) !== (nextZoom < 4)) return true;
@@ -437,6 +519,7 @@ function buildPinMarkerElement(
   longitude: number,
   isSpiderfied: boolean = false,
   secondaryAriaFormatter?: (label: string) => string,
+  isRepositioning: boolean = false,
 ): HTMLButtonElement {
   const initials = discreetMode ? '' : extractPinInitials(display.displayName);
   const isSecondary = marker.nationalityRole === 'secondary';
@@ -455,6 +538,7 @@ function buildPinMarkerElement(
   button.dataset.pinShape = 'teardrop';
   button.dataset.masked = String(display.isMasked);
   button.dataset.spiderfied = String(isSpiderfied);
+  button.dataset.repositioning = String(isRepositioning);
   button.dataset.lat = String(latitude);
   button.dataset.lng = String(longitude);
   button.dataset.resolvedCity = marker.city;
@@ -463,9 +547,13 @@ function buildPinMarkerElement(
     isSecondary && secondaryAriaFormatter ? secondaryAriaFormatter(baseAriaLabel) : baseAriaLabel,
   );
   button.className = [
-    'group relative inline-flex cursor-pointer flex-col items-center',
-    'transition-transform hover:scale-105 focus-visible:outline-none',
-    isSelected ? 'z-20 scale-110' : 'z-10',
+    'group relative inline-flex select-none touch-none flex-col items-center',
+    'transition-transform focus-visible:outline-none',
+    isRepositioning
+      ? 'z-30 scale-125 cursor-grabbing'
+      : isSelected
+        ? 'z-20 scale-110 cursor-pointer hover:scale-115'
+        : 'z-10 cursor-pointer hover:scale-105',
   ].join(' ');
 
   // Teardrop / pointer-anchored pin head: flag + initials ONLY (zero numeric/star score)
@@ -474,11 +562,13 @@ function buildPinMarkerElement(
     'relative z-10 inline-flex items-center justify-center gap-1 rounded-full border-2 text-xs font-bold leading-none',
     'shadow-xl shadow-black/85 group-focus-visible:ring-2 group-focus-visible:ring-white',
     initials ? 'px-2.5 py-1.5' : 'h-8 w-8 p-0',
-    isSelected
-      ? 'border-white bg-white text-black'
-      : isSecondary
-        ? 'border-red-500/85 bg-[#111111]/95 text-white group-hover:border-red-400'
-        : 'border-white/80 bg-[#111111]/95 text-white group-hover:border-white',
+    isRepositioning
+      ? 'border-red-400 bg-red-600 text-white ring-4 ring-red-500/45 shadow-red-600/50'
+      : isSelected
+        ? 'border-white bg-white text-black'
+        : isSecondary
+          ? 'border-red-500/85 bg-[#111111]/95 text-white group-hover:border-red-400'
+          : 'border-white/80 bg-[#111111]/95 text-white group-hover:border-white',
   ].join(' ');
 
   const flagSpan = document.createElement('span');
@@ -503,20 +593,24 @@ function buildPinMarkerElement(
   pointer.setAttribute('aria-hidden', 'true');
   pointer.className = [
     '-mt-[5px] h-2.5 w-2.5 rotate-45 border-r-2 border-b-2 shadow-md',
-    isSelected
-      ? 'border-white bg-white'
-      : isSecondary
-        ? 'border-red-500/85 bg-[#111111] group-hover:border-red-400'
-        : 'border-white/80 bg-[#111111] group-hover:border-white',
+    isRepositioning
+      ? 'border-red-400 bg-red-600'
+      : isSelected
+        ? 'border-white bg-white'
+        : isSecondary
+          ? 'border-red-500/85 bg-[#111111] group-hover:border-red-400'
+          : 'border-white/80 bg-[#111111] group-hover:border-white',
   ].join(' ');
   button.appendChild(pointer);
 
   // Coordinate anchor dot directly at the bottom tip
   const anchorDot = document.createElement('span');
   anchorDot.setAttribute('aria-hidden', 'true');
-  anchorDot.className = isSecondary
-    ? 'mt-0.5 h-1.5 w-1.5 rounded-full bg-red-500 shadow shadow-black'
-    : 'mt-0.5 h-1.5 w-1.5 rounded-full bg-white/80 shadow shadow-black';
+  anchorDot.className = isRepositioning
+    ? 'mt-0.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-white/80 shadow shadow-black'
+    : isSecondary
+      ? 'mt-0.5 h-1.5 w-1.5 rounded-full bg-red-500 shadow shadow-black'
+      : 'mt-0.5 h-1.5 w-1.5 rounded-full bg-white/80 shadow shadow-black';
   button.appendChild(anchorDot);
 
   return button;
@@ -600,11 +694,13 @@ export function DatedexMap({
   viewport,
   onViewportChange,
   onSelectMarker,
+  onMapClick,
   cityFilter: controlledCityFilter,
   onCityFilterChange,
   nationalityScope: controlledNationalityScope,
   onNationalityScopeChange,
   onEditPin,
+  onRepositionPin,
   accessToken,
 }: DatedexMapProps): React.JSX.Element {
   const { t } = useTranslation();
@@ -613,6 +709,7 @@ export function DatedexMap({
   const [internalNationalityScope, setInternalNationalityScope] =
     useState<MapNationalityScope>('main');
   const [previewMarkerId, setPreviewMarkerId] = useState<string | null>(null);
+  const [repositioningPin, setRepositioningPin] = useState<RepositioningPinState | null>(null);
   const activeCityFilter = controlledCityFilter ?? internalCityFilter;
   const updateCityFilter = onCityFilterChange ?? setInternalCityFilter;
   const activeNationalityScope = controlledNationalityScope ?? internalNationalityScope;
@@ -623,6 +720,7 @@ export function DatedexMap({
   const hasMapboxToken = resolvedToken.length > 0;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fallbackCanvasRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const mountedMarkersRef = useRef<Map<string, MountedMarkerHandle>>(new Map());
 
@@ -640,6 +738,25 @@ export function DatedexMap({
 
   const onSelectMarkerRef = useRef(onSelectMarker);
   onSelectMarkerRef.current = onSelectMarker;
+
+  const onMapClickRef = useRef(onMapClick);
+  onMapClickRef.current = onMapClick;
+
+  const onRepositionPinRef = useRef(onRepositionPin);
+  onRepositionPinRef.current = onRepositionPin;
+
+  const activeCityFilterRef = useRef(activeCityFilter);
+  activeCityFilterRef.current = activeCityFilter;
+
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+
+  const repositioningPinRef = useRef<RepositioningPinState | null>(repositioningPin);
+  repositioningPinRef.current = repositioningPin;
+
+  const emptyHoldRef = useRef<ActiveHoldSession | null>(null);
+  const pinHoldRef = useRef<ActiveHoldSession | null>(null);
+  const suppressNextPinClickRef = useRef<string | null>(null);
 
   const translateRef = useRef(t);
   translateRef.current = t;
@@ -660,7 +777,7 @@ export function DatedexMap({
 
   const clearMountedMarkers = useCallback((): void => {
     for (const handle of mountedMarkersRef.current.values()) {
-      handle.element.removeEventListener('click', handle.onClick);
+      handle.cleanup();
       handle.marker.remove();
     }
     mountedMarkersRef.current.clear();
@@ -682,6 +799,368 @@ export function DatedexMap({
       );
     }
   }, []);
+
+  const resolveClientPointToCoordinate = useCallback(
+    (clientX: number, clientY: number): MapCoordinate => {
+      const map = mapRef.current;
+      const mapEl = containerRef.current;
+      if (map && mapEl && typeof map.unproject === 'function') {
+        const rect = mapEl.getBoundingClientRect();
+        const lngLat = map.unproject([clientX - rect.left, clientY - rect.top]);
+        if (
+          lngLat &&
+          Number.isFinite(lngLat.lat) &&
+          Number.isFinite(lngLat.lng)
+        ) {
+          return clampCoordinate(lngLat.lat, lngLat.lng);
+        }
+      }
+
+      const fallbackEl = fallbackCanvasRef.current;
+      if (fallbackEl) {
+        const rect = fallbackEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const lng = ((clientX - rect.left) / rect.width) * 360 - 180;
+          const lat = 90 - ((clientY - rect.top) / rect.height) * 180;
+          return clampCoordinate(lat, lng);
+        }
+      }
+
+      return clampCoordinate(viewportRef.current.latitude, viewportRef.current.longitude);
+    },
+    [],
+  );
+
+  const cancelEmptyLongPress = useCallback((): void => {
+    const active = emptyHoldRef.current;
+    if (!active) return;
+    emptyHoldRef.current = null;
+    clearTimeout(active.timerId);
+    active.cleanup();
+  }, []);
+
+  const cancelPinLongPress = useCallback((): void => {
+    const active = pinHoldRef.current;
+    if (!active) return;
+    pinHoldRef.current = null;
+    clearTimeout(active.timerId);
+    active.cleanup();
+  }, []);
+
+  const cancelRepositioning = useCallback((): void => {
+    const active = repositioningPinRef.current;
+    if (!active) return;
+    repositioningPinRef.current = null;
+    setRepositioningPin(null);
+    suppressNextPinClickRef.current = null;
+
+    const handle = mountedMarkersRef.current.get(active.markerId);
+    if (handle) {
+      handle.latitude = active.originLatitude;
+      handle.longitude = active.originLongitude;
+      handle.element.dataset.lat = String(active.originLatitude);
+      handle.element.dataset.lng = String(active.originLongitude);
+      handle.element.dataset.repositioning = 'false';
+      handle.marker.setLngLat([active.originLongitude, active.originLatitude]);
+    }
+    mapRef.current?.dragPan?.enable?.();
+  }, []);
+
+  const commitRepositioning = useCallback(
+    (pinId: string, coordinate: MapCoordinate): void => {
+      repositioningPinRef.current = null;
+      setRepositioningPin(null);
+      mapRef.current?.dragPan?.enable?.();
+      // Clear click suppression after current pointerup->click turn completes so subsequent taps work
+      setTimeout(() => {
+        suppressNextPinClickRef.current = null;
+      }, 250);
+      onRepositionPinRef.current?.({
+        pinId,
+        coordinate,
+        dimension: activeCityFilterRef.current.dimension,
+      });
+    },
+    [],
+  );
+
+  const startPinLongPress = useCallback(
+    (
+      event: Event,
+      markerId: string,
+      ownerPinId: string,
+      currentLat: number,
+      currentLng: number,
+    ): void => {
+      if (!isPrimaryPointerAction(event)) return;
+      event.stopPropagation();
+      cancelEmptyLongPress();
+
+      // If this exact pin is already in repositioning mode and waiting for drag/tap, resume direct dragging
+      const activeRepo = repositioningPinRef.current;
+      if (activeRepo && activeRepo.markerId === markerId) {
+        const nextState: RepositioningPinState = {
+          ...activeRepo,
+          isPointerDragging: true,
+        };
+        repositioningPinRef.current = nextState;
+        setRepositioningPin(nextState);
+        return;
+      }
+
+      if (pinHoldRef.current) return;
+      const point = extractClientPoint(event);
+      if (!point) return;
+
+      const handleMove = (moveEvent: Event): void => {
+        const movedPoint = extractClientPoint(moveEvent);
+        if (!movedPoint) return;
+        const dist = Math.hypot(
+          movedPoint.clientX - point.clientX,
+          movedPoint.clientY - point.clientY,
+        );
+        if (dist > MAP_LONG_PRESS_MOVE_TOLERANCE_PX) {
+          cancelPinLongPress();
+        }
+      };
+
+      const handleEnd = (): void => {
+        cancelPinLongPress();
+      };
+
+      const cleanupListeners = (): void => {
+        globalThis.removeEventListener('pointermove', handleMove);
+        globalThis.removeEventListener('mousemove', handleMove);
+        globalThis.removeEventListener('touchmove', handleMove);
+        globalThis.removeEventListener('pointerup', handleEnd);
+        globalThis.removeEventListener('pointercancel', handleEnd);
+        globalThis.removeEventListener('mouseup', handleEnd);
+        globalThis.removeEventListener('touchend', handleEnd);
+        globalThis.removeEventListener('touchcancel', handleEnd);
+      };
+
+      globalThis.addEventListener('pointermove', handleMove, { passive: true });
+      globalThis.addEventListener('mousemove', handleMove, { passive: true });
+      globalThis.addEventListener('touchmove', handleMove, { passive: true });
+      globalThis.addEventListener('pointerup', handleEnd);
+      globalThis.addEventListener('pointercancel', handleEnd);
+      globalThis.addEventListener('mouseup', handleEnd);
+      globalThis.addEventListener('touchend', handleEnd);
+      globalThis.addEventListener('touchcancel', handleEnd);
+
+      const timerId = setTimeout(() => {
+        cleanupListeners();
+        pinHoldRef.current = null;
+        suppressNextPinClickRef.current = markerId;
+        setPreviewMarkerId(null);
+        mapRef.current?.dragPan?.disable?.();
+
+        const nextState: RepositioningPinState = {
+          markerId,
+          pinId: ownerPinId,
+          originLatitude: currentLat,
+          originLongitude: currentLng,
+          latitude: currentLat,
+          longitude: currentLng,
+          isPointerDragging: true,
+          hasMoved: false,
+        };
+        repositioningPinRef.current = nextState;
+        setRepositioningPin(nextState);
+
+        // Immediately reflect active visual state on mounted Mapbox DOM element
+        const mounted = mountedMarkersRef.current.get(markerId);
+        if (mounted) {
+          mounted.element.dataset.repositioning = 'true';
+        }
+      }, MAP_LONG_PRESS_DURATION_MS);
+
+      pinHoldRef.current = {
+        timerId,
+        startX: point.clientX,
+        startY: point.clientY,
+        cleanup: cleanupListeners,
+      };
+    },
+    [cancelEmptyLongPress, cancelPinLongPress],
+  );
+
+  const handleCanvasPressStart = useCallback(
+    (event: Event): void => {
+      if (!isPrimaryPointerAction(event)) return;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest(
+          'button, select, input, a, [data-pin-id], [data-pin-shape], [data-testid="map-city-filter"], [data-testid="map-pin-preview"], [data-testid="map-reposition-banner"], .mapboxgl-ctrl',
+        )
+      ) {
+        return;
+      }
+
+      const point = extractClientPoint(event);
+      if (!point) return;
+
+      // When a pin is already in tap-to-place repositioning mode (user lifted after >3s hold),
+      // tapping empty map space places the pin directly at the tapped location
+      const activeRepo = repositioningPinRef.current;
+      if (activeRepo && !activeRepo.isPointerDragging) {
+        const destination = resolveClientPointToCoordinate(point.clientX, point.clientY);
+        commitRepositioning(activeRepo.pinId, destination);
+        return;
+      }
+
+      if (activeRepo || emptyHoldRef.current) return;
+
+      const handleMove = (moveEvent: Event): void => {
+        const movedPoint = extractClientPoint(moveEvent);
+        if (!movedPoint) return;
+        const dist = Math.hypot(
+          movedPoint.clientX - point.clientX,
+          movedPoint.clientY - point.clientY,
+        );
+        if (dist > MAP_LONG_PRESS_MOVE_TOLERANCE_PX) {
+          cancelEmptyLongPress();
+        }
+      };
+
+      const handleEnd = (): void => {
+        cancelEmptyLongPress();
+      };
+
+      const cleanupListeners = (): void => {
+        globalThis.removeEventListener('pointermove', handleMove);
+        globalThis.removeEventListener('mousemove', handleMove);
+        globalThis.removeEventListener('touchmove', handleMove);
+        globalThis.removeEventListener('pointerup', handleEnd);
+        globalThis.removeEventListener('pointercancel', handleEnd);
+        globalThis.removeEventListener('mouseup', handleEnd);
+        globalThis.removeEventListener('touchend', handleEnd);
+        globalThis.removeEventListener('touchcancel', handleEnd);
+      };
+
+      globalThis.addEventListener('pointermove', handleMove, { passive: true });
+      globalThis.addEventListener('mousemove', handleMove, { passive: true });
+      globalThis.addEventListener('touchmove', handleMove, { passive: true });
+      globalThis.addEventListener('pointerup', handleEnd);
+      globalThis.addEventListener('pointercancel', handleEnd);
+      globalThis.addEventListener('mouseup', handleEnd);
+      globalThis.addEventListener('touchend', handleEnd);
+      globalThis.addEventListener('touchcancel', handleEnd);
+
+      const timerId = setTimeout(() => {
+        cleanupListeners();
+        emptyHoldRef.current = null;
+        setPreviewMarkerId(null);
+        const coordinate = resolveClientPointToCoordinate(point.clientX, point.clientY);
+        onMapClickRef.current?.(coordinate);
+      }, MAP_LONG_PRESS_DURATION_MS);
+
+      emptyHoldRef.current = {
+        timerId,
+        startX: point.clientX,
+        startY: point.clientY,
+        cleanup: cleanupListeners,
+      };
+    },
+    [cancelEmptyLongPress, commitRepositioning, resolveClientPointToCoordinate],
+  );
+
+  // Clean up any pending long-press timers and re-enable Mapbox dragPan on unmount
+  useEffect(() => {
+    return () => {
+      cancelEmptyLongPress();
+      cancelPinLongPress();
+      mapRef.current?.dragPan?.enable?.();
+    };
+  }, [cancelEmptyLongPress, cancelPinLongPress]);
+
+  // Wire window drag/drop/cancel listeners while a pin is actively in repositioning mode
+  const isRepositioningActive = repositioningPin !== null;
+  useEffect(() => {
+    if (!isRepositioningActive) return;
+
+    const handleDragMove = (event: Event): void => {
+      const active = repositioningPinRef.current;
+      if (!active || !active.isPointerDragging) return;
+      const point = extractClientPoint(event);
+      if (!point) return;
+
+      const nextCoord = resolveClientPointToCoordinate(point.clientX, point.clientY);
+      const updated: RepositioningPinState = {
+        ...active,
+        latitude: nextCoord.latitude,
+        longitude: nextCoord.longitude,
+        hasMoved: true,
+      };
+      repositioningPinRef.current = updated;
+
+      // Update live Mapbox marker directly for smooth 60fps feedback
+      const mounted = mountedMarkersRef.current.get(active.markerId);
+      if (mounted) {
+        mounted.latitude = nextCoord.latitude;
+        mounted.longitude = nextCoord.longitude;
+        mounted.element.dataset.lat = String(nextCoord.latitude);
+        mounted.element.dataset.lng = String(nextCoord.longitude);
+        mounted.marker.setLngLat([nextCoord.longitude, nextCoord.latitude]);
+      }
+
+      setRepositioningPin(updated);
+    };
+
+    const handleDragEnd = (): void => {
+      const active = repositioningPinRef.current;
+      if (!active || !active.isPointerDragging) return;
+
+      if (active.hasMoved) {
+        commitRepositioning(active.pinId, {
+          latitude: active.latitude,
+          longitude: active.longitude,
+        });
+      } else {
+        // User held >3s and lifted without dragging yet — stay in active mode for follow-up drag or tap-to-place
+        const idleState: RepositioningPinState = {
+          ...active,
+          isPointerDragging: false,
+        };
+        repositioningPinRef.current = idleState;
+        setRepositioningPin(idleState);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        cancelRepositioning();
+      }
+    };
+
+    globalThis.addEventListener('pointermove', handleDragMove, { passive: true });
+    globalThis.addEventListener('mousemove', handleDragMove, { passive: true });
+    globalThis.addEventListener('touchmove', handleDragMove, { passive: true });
+    globalThis.addEventListener('pointerup', handleDragEnd);
+    globalThis.addEventListener('mouseup', handleDragEnd);
+    globalThis.addEventListener('touchend', handleDragEnd);
+    globalThis.addEventListener('pointercancel', cancelRepositioning);
+    globalThis.addEventListener('touchcancel', cancelRepositioning);
+    globalThis.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      globalThis.removeEventListener('pointermove', handleDragMove);
+      globalThis.removeEventListener('mousemove', handleDragMove);
+      globalThis.removeEventListener('touchmove', handleDragMove);
+      globalThis.removeEventListener('pointerup', handleDragEnd);
+      globalThis.removeEventListener('mouseup', handleDragEnd);
+      globalThis.removeEventListener('touchend', handleDragEnd);
+      globalThis.removeEventListener('pointercancel', cancelRepositioning);
+      globalThis.removeEventListener('touchcancel', cancelRepositioning);
+      globalThis.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [
+    isRepositioningActive,
+    resolveClientPointToCoordinate,
+    commitRepositioning,
+    cancelRepositioning,
+  ]);
 
   // Initialize Mapbox GL JS v3+ globe instance and wire lifecycle listeners + unmount cleanup
   useEffect(() => {
@@ -782,29 +1261,54 @@ export function DatedexMap({
       });
     };
 
+    const handleGestureCancelHold = (): void => {
+      cancelEmptyLongPress();
+    };
+
+    const handleViewportResize = (): void => {
+      if (typeof map.resize === 'function') {
+        map.resize();
+      }
+      syncAllMarkersGlobeOcclusion(map);
+    };
+
     map.on('style.load', handleStyleLoad);
     map.on('pitchstart', handlePitchStart);
+    map.on('dragstart', handleGestureCancelHold);
+    map.on('zoomstart', handleGestureCancelHold);
+    map.on('rotatestart', handleGestureCancelHold);
     map.on('zoom', handleZoom);
     map.on('move', handleGlobeMove);
     map.on('render', handleGlobeRender);
     map.on('moveend', handleMoveEnd);
 
-    // Keep Mapbox GL canvas matched to container size when top banners dismiss or viewport resizes
+    // Keep Mapbox GL canvas synchronized across browser page zoom, visualViewport changes, and banner dismissal
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
-      resizeObserver = new ResizeObserver(() => {
-        if (typeof map.resize === 'function') {
-          map.resize();
-        }
-      });
+      resizeObserver = new ResizeObserver(handleViewportResize);
       resizeObserver.observe(containerRef.current);
     }
 
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', handleViewportResize);
+    }
+    vv?.addEventListener('resize', handleViewportResize);
+    vv?.addEventListener('scroll', handleViewportResize);
+
     return () => {
       resizeObserver?.disconnect();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', handleViewportResize);
+      }
+      vv?.removeEventListener('resize', handleViewportResize);
+      vv?.removeEventListener('scroll', handleViewportResize);
       clearMountedMarkers();
       map.off('style.load', handleStyleLoad);
       map.off('pitchstart', handlePitchStart);
+      map.off('dragstart', handleGestureCancelHold);
+      map.off('zoomstart', handleGestureCancelHold);
+      map.off('rotatestart', handleGestureCancelHold);
       map.off('zoom', handleZoom);
       map.off('move', handleGlobeMove);
       map.off('render', handleGlobeRender);
@@ -812,7 +1316,13 @@ export function DatedexMap({
       map.remove();
       mapRef.current = null;
     };
-  }, [hasMapboxToken, resolvedToken, clearMountedMarkers, syncAllMarkersGlobeOcclusion]);
+  }, [
+    hasMapboxToken,
+    resolvedToken,
+    clearMountedMarkers,
+    syncAllMarkersGlobeOcclusion,
+    cancelEmptyLongPress,
+  ]);
 
   // Enrich lightweight markers with decrypted pin city/nationality metadata and expand 2nd-nationality pins when active
   const scopedMarkers = useMemo<MapMarker[]>(
@@ -885,7 +1395,7 @@ export function DatedexMap({
     // Remove markers that are no longer part of the current render set
     for (const [key, handle] of existingHandles.entries()) {
       if (!desiredKeys.has(key)) {
-        handle.element.removeEventListener('click', handle.onClick);
+        handle.cleanup();
         handle.marker.remove();
         existingHandles.delete(key);
       }
@@ -917,7 +1427,7 @@ export function DatedexMap({
         }
 
         if (existing) {
-          existing.element.removeEventListener('click', existing.onClick);
+          existing.cleanup();
           existing.marker.remove();
           existingHandles.delete(item.id);
         }
@@ -960,13 +1470,19 @@ export function DatedexMap({
           longitude: item.longitude,
           marker: mapboxMarker,
           element,
-          onClick,
+          cleanup: () => {
+            element.removeEventListener('click', onClick);
+          },
         });
       } else {
         const ownerPinId = getMarkerPinId(item.marker);
         const display = resolveMaskedMapPin(item.marker, pinLookup, discreetMode);
         const isMarkerSelected =
           item.marker.id === previewMarkerId || ownerPinId === selectedPinId;
+        const isRepositioning = repositioningPin?.markerId === item.marker.id;
+        const effectiveLat = isRepositioning ? repositioningPin.latitude : item.latitude;
+        const effectiveLng = isRepositioning ? repositioningPin.longitude : item.longitude;
+
         const signature = [
           'pin',
           item.marker.nationalityCode,
@@ -978,16 +1494,17 @@ export function DatedexMap({
           String(discreetMode),
           String(isMarkerSelected),
           String(Boolean(item.isSpiderfied)),
+          String(isRepositioning),
         ].join('|');
 
         const existing = existingHandles.get(item.id);
         if (existing && existing.signature === signature) {
-          if (existing.latitude !== item.latitude || existing.longitude !== item.longitude) {
-            existing.latitude = item.latitude;
-            existing.longitude = item.longitude;
-            existing.element.dataset.lat = String(item.latitude);
-            existing.element.dataset.lng = String(item.longitude);
-            existing.marker.setLngLat([item.longitude, item.latitude]);
+          if (existing.latitude !== effectiveLat || existing.longitude !== effectiveLng) {
+            existing.latitude = effectiveLat;
+            existing.longitude = effectiveLng;
+            existing.element.dataset.lat = String(effectiveLat);
+            existing.element.dataset.lng = String(effectiveLng);
+            existing.marker.setLngLat([effectiveLng, effectiveLat]);
           }
           applyElementGlobeVisibility(
             existing.element,
@@ -1001,7 +1518,7 @@ export function DatedexMap({
         }
 
         if (existing) {
-          existing.element.removeEventListener('click', existing.onClick);
+          existing.cleanup();
           existing.marker.remove();
           existingHandles.delete(item.id);
         }
@@ -1011,47 +1528,68 @@ export function DatedexMap({
           display,
           discreetMode,
           isMarkerSelected,
-          item.latitude,
-          item.longitude,
+          effectiveLat,
+          effectiveLng,
           Boolean(item.isSpiderfied),
           (label) => translateRef.current('map.secondaryPinAria', { label }),
+          isRepositioning,
         );
         // Apply front-hemisphere occlusion before attaching so back-side pins never flash
         applyElementGlobeVisibility(
           element,
-          item.latitude,
-          item.longitude,
+          effectiveLat,
+          effectiveLng,
           center.lat,
           center.lng,
           projectionName,
         );
-        const onClick = (): void => {
+        const onClick = (event: MouseEvent): void => {
+          event.stopPropagation();
+          // Suppress normal click preview immediately after a >3s long-press activates repositioning
+          if (suppressNextPinClickRef.current === item.marker.id) {
+            suppressNextPinClickRef.current = null;
+            return;
+          }
+          if (repositioningPinRef.current) {
+            return;
+          }
           lastHandledSelectedPinIdRef.current = ownerPinId;
           setPreviewMarkerId(item.marker.id);
           map.flyTo({
-            center: [item.longitude, item.latitude],
+            center: [effectiveLng, effectiveLat],
             zoom: Math.max(map.getZoom(), 14.5),
             duration: 900,
             essential: true,
           });
           onSelectMarkerRef.current(ownerPinId);
         };
+        const onPressStart = (pressEvent: Event): void => {
+          startPinLongPress(pressEvent, item.marker.id, ownerPinId, effectiveLat, effectiveLng);
+        };
         element.addEventListener('click', onClick);
+        element.addEventListener('pointerdown', onPressStart);
+        element.addEventListener('mousedown', onPressStart);
+        element.addEventListener('touchstart', onPressStart, { passive: true });
         const mapboxMarker = new mapboxgl.Marker({
           element,
           anchor: 'bottom',
           occludedOpacity: 0,
         })
-          .setLngLat([item.longitude, item.latitude])
+          .setLngLat([effectiveLng, effectiveLat])
           .addTo(map);
         existingHandles.set(item.id, {
           key: item.id,
           signature,
-          latitude: item.latitude,
-          longitude: item.longitude,
+          latitude: effectiveLat,
+          longitude: effectiveLng,
           marker: mapboxMarker,
           element,
-          onClick,
+          cleanup: () => {
+            element.removeEventListener('click', onClick);
+            element.removeEventListener('pointerdown', onPressStart);
+            element.removeEventListener('mousedown', onPressStart);
+            element.removeEventListener('touchstart', onPressStart);
+          },
         });
       }
     }
@@ -1125,7 +1663,9 @@ export function DatedexMap({
     discreetMode,
     selectedPinId,
     previewMarkerId,
+    repositioningPin,
     hasMapboxToken,
+    startPinLongPress,
   ]);
 
   // Smoothly flyTo ONLY when an external `selectedPinId` changes (never on preview close or pin list re-renders)
@@ -1266,14 +1806,25 @@ export function DatedexMap({
         <div
           ref={containerRef}
           data-testid="mapbox-canvas"
-          className="h-full w-full cursor-grab active:cursor-grabbing"
+          onPointerDown={(e) => handleCanvasPressStart(e.nativeEvent)}
+          onMouseDown={(e) => handleCanvasPressStart(e.nativeEvent)}
+          onTouchStart={(e) => handleCanvasPressStart(e.nativeEvent)}
+          className={`h-full w-full ${
+            repositioningPin ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+          }`}
         />
       ) : (
         <div
+          ref={fallbackCanvasRef}
           data-testid="mapbox-missing-token-fallback"
           role="region"
           aria-label={t('map.fallbackAria')}
-          className="relative flex h-full w-full flex-col items-center justify-center bg-[radial-gradient(circle_at_50%_45%,#171717_0%,#080808_58%,#000000_100%)]"
+          onPointerDown={(e) => handleCanvasPressStart(e.nativeEvent)}
+          onMouseDown={(e) => handleCanvasPressStart(e.nativeEvent)}
+          onTouchStart={(e) => handleCanvasPressStart(e.nativeEvent)}
+          className={`relative flex h-full w-full flex-col items-center justify-center bg-[radial-gradient(circle_at_50%_45%,#171717_0%,#080808_58%,#000000_100%)] ${
+            repositioningPin ? 'cursor-crosshair' : ''
+          }`}
         >
           {/* Subtle grayscale globe graticule */}
           <div
@@ -1283,10 +1834,9 @@ export function DatedexMap({
 
           {/* Render clustered or individual map-pin markers in tokenless fallback */}
           {renderItems.map((item) => {
-            const left = projectLngToPercent(item.longitude);
-            const top = projectLatToPercent(item.latitude);
-
             if (item.type === 'cluster') {
+              const left = projectLngToPercent(item.longitude);
+              const top = projectLatToPercent(item.latitude);
               const uniqueFlags = Array.from(
                 new Set(item.markers.map((m) => getCountryFlag(m.nationalityCode))),
               ).slice(0, 3);
@@ -1340,9 +1890,15 @@ export function DatedexMap({
             const display = resolveMaskedMapPin(marker, pinLookup, discreetMode);
             const initials = discreetMode ? '' : extractPinInitials(display.displayName);
             const isSelected = marker.id === previewMarkerId || ownerPinId === selectedPinId;
-            const spiderOffset = item.isSpiderfied ? item.spiderfyOffsetPx : undefined;
-            const anchorLeft = projectLngToPercent(item.originLongitude ?? item.longitude);
-            const anchorTop = projectLatToPercent(item.originLatitude ?? item.latitude);
+            const isRepositioning = repositioningPin?.markerId === marker.id;
+            const effectiveLat = isRepositioning ? repositioningPin.latitude : item.latitude;
+            const effectiveLng = isRepositioning ? repositioningPin.longitude : item.longitude;
+            const left = projectLngToPercent(effectiveLng);
+            const top = projectLatToPercent(effectiveLat);
+            const spiderOffset =
+              !isRepositioning && item.isSpiderfied ? item.spiderfyOffsetPx : undefined;
+            const anchorLeft = projectLngToPercent(item.originLongitude ?? effectiveLng);
+            const anchorTop = projectLatToPercent(item.originLatitude ?? effectiveLat);
             const resolvedDisplayCity = display.isMasked
               ? display.displayCity
               : marker.city || display.displayCity;
@@ -1358,16 +1914,51 @@ export function DatedexMap({
                 data-nationality-role={isSecondary ? 'secondary' : 'primary'}
                 data-pin-shape="teardrop"
                 data-spiderfied={String(Boolean(item.isSpiderfied))}
-                data-lat={String(item.latitude)}
-                data-lng={String(item.longitude)}
+                data-repositioning={String(isRepositioning)}
+                data-lat={String(effectiveLat)}
+                data-lng={String(effectiveLng)}
                 data-resolved-city={marker.city}
                 aria-label={
                   isSecondary
                     ? t('map.secondaryPinAria', { label: baseAriaLabel })
                     : baseAriaLabel
                 }
+                onPointerDown={(e) =>
+                  startPinLongPress(
+                    e.nativeEvent,
+                    marker.id,
+                    ownerPinId,
+                    effectiveLat,
+                    effectiveLng,
+                  )
+                }
+                onMouseDown={(e) =>
+                  startPinLongPress(
+                    e.nativeEvent,
+                    marker.id,
+                    ownerPinId,
+                    effectiveLat,
+                    effectiveLng,
+                  )
+                }
+                onTouchStart={(e) =>
+                  startPinLongPress(
+                    e.nativeEvent,
+                    marker.id,
+                    ownerPinId,
+                    effectiveLat,
+                    effectiveLng,
+                  )
+                }
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (suppressNextPinClickRef.current === marker.id) {
+                    suppressNextPinClickRef.current = null;
+                    return;
+                  }
+                  if (repositioningPinRef.current) {
+                    return;
+                  }
                   lastHandledSelectedPinIdRef.current = ownerPinId;
                   setPreviewMarkerId(marker.id);
                   onSelectMarker(ownerPinId);
@@ -1381,19 +1972,27 @@ export function DatedexMap({
                       }
                     : { left: `${left}%`, top: `${top}%` }
                 }
-                className={`group absolute inline-flex flex-col items-center transition-transform hover:scale-105 ${
+                className={`group absolute inline-flex select-none touch-none flex-col items-center transition-transform ${
                   spiderOffset ? '' : '-translate-x-1/2 -translate-y-full'
-                } ${isSelected ? 'z-20 scale-110' : 'z-10'}`}
+                } ${
+                  isRepositioning
+                    ? 'z-30 scale-125 cursor-grabbing'
+                    : isSelected
+                      ? 'z-20 scale-110 hover:scale-115'
+                      : 'z-10 hover:scale-105'
+                }`}
               >
                 <span
                   className={`relative z-10 inline-flex items-center justify-center gap-1 rounded-full border-2 text-xs font-bold leading-none shadow-xl shadow-black/85 ${
                     initials ? 'px-2.5 py-1.5' : 'h-8 w-8 p-0'
                   } ${
-                    isSelected
-                      ? 'border-white bg-white text-black'
-                      : isSecondary
-                        ? 'border-red-500/85 bg-[#111111]/95 text-white'
-                        : 'border-white/80 bg-[#111111]/95 text-white'
+                    isRepositioning
+                      ? 'border-red-400 bg-red-600 text-white ring-4 ring-red-500/45 shadow-red-600/50'
+                      : isSelected
+                        ? 'border-white bg-white text-black'
+                        : isSecondary
+                          ? 'border-red-500/85 bg-[#111111]/95 text-white'
+                          : 'border-white/80 bg-[#111111]/95 text-white'
                   }`}
                 >
                   <span aria-hidden="true" className="text-sm leading-none">
@@ -1406,17 +2005,23 @@ export function DatedexMap({
                 <span
                   aria-hidden="true"
                   className={`-mt-[5px] h-2.5 w-2.5 rotate-45 border-r-2 border-b-2 shadow-md ${
-                    isSelected
-                      ? 'border-white bg-white'
-                      : isSecondary
-                        ? 'border-red-500/85 bg-[#111111]'
-                        : 'border-white/80 bg-[#111111]'
+                    isRepositioning
+                      ? 'border-red-400 bg-red-600'
+                      : isSelected
+                        ? 'border-white bg-white'
+                        : isSecondary
+                          ? 'border-red-500/85 bg-[#111111]'
+                          : 'border-white/80 bg-[#111111]'
                   }`}
                 />
                 <span
                   aria-hidden="true"
-                  className={`mt-0.5 h-1.5 w-1.5 rounded-full shadow shadow-black ${
-                    isSecondary ? 'bg-red-500' : 'bg-white/80'
+                  className={`mt-0.5 rounded-full shadow shadow-black ${
+                    isRepositioning
+                      ? 'h-2 w-2 bg-red-500 ring-2 ring-white/80'
+                      : isSecondary
+                        ? 'h-1.5 w-1.5 bg-red-500'
+                        : 'h-1.5 w-1.5 bg-white/80'
                   }`}
                 />
               </button>
@@ -1434,10 +2039,10 @@ export function DatedexMap({
         </div>
       )}
 
-      {/* Compact Monochrome City & Nationality Scope Filter Pill */}
+      {/* Compact Monochrome City & Nationality Scope Filter Pill (zoom-safe responsive layout) */}
       <div
         data-testid="map-city-filter"
-        className="absolute top-3 left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#111111]/90 px-2 py-1.5 shadow-xl shadow-black/60 backdrop-blur-md"
+        className="absolute top-3 right-3 left-3 z-20 flex w-fit max-w-[calc(100%-1.5rem)] min-w-0 flex-wrap items-center gap-1.5 overflow-hidden rounded-xl border border-white/15 bg-[#111111]/90 px-2 py-1.5 shadow-xl shadow-black/60 backdrop-blur-md"
       >
         <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-300" aria-hidden="true" />
         <select
@@ -1452,7 +2057,7 @@ export function DatedexMap({
               nextOptions.find((option) => normalizeGeoText(option) === normalizedCurrent) ?? '';
             updateCityFilter({ dimension: nextDimension, city: keepCity });
           }}
-          className="rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
+          className="min-w-0 max-w-full shrink truncate rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
         >
           <option value="all">{t('cityFilter.allCities')}</option>
           <option value="birthCity">{t('cityFilter.bornIn')}</option>
@@ -1470,7 +2075,7 @@ export function DatedexMap({
               city: e.target.value,
             })
           }
-          className="max-w-[140px] rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
+          className="min-w-0 max-w-[min(100%,140px)] shrink truncate rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
         >
           <option value="">{t('cityFilter.allValues')}</option>
           {cityFilterOptions.map((cityName) => (
@@ -1485,7 +2090,7 @@ export function DatedexMap({
           aria-label={t('map.nationalityScopeAria')}
           value={activeNationalityScope}
           onChange={(e) => updateNationalityScope(e.target.value as MapNationalityScope)}
-          className="max-w-[170px] rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
+          className="min-w-0 max-w-[min(100%,170px)] shrink truncate rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
         >
           <option value="main">{t('map.nationalityScopeMain')}</option>
           <option value="main_and_second">{t('map.nationalityScopeMainAndSecond')}</option>
@@ -1497,13 +2102,37 @@ export function DatedexMap({
             data-testid="map-city-filter-clear"
             aria-label={t('cityFilter.clearAria')}
             onClick={() => updateCityFilter(EMPTY_CITY_FILTER)}
-            className="inline-flex items-center gap-0.5 rounded-lg border border-white/20 bg-white/10 px-2 py-1 text-[11px] font-medium text-white hover:bg-white/20"
+            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-white/20 bg-white/10 px-2 py-1 text-[11px] font-medium text-white hover:bg-white/20"
           >
             <X className="h-3 w-3" aria-hidden="true" />
             {t('cityFilter.clear')}
           </button>
         )}
       </div>
+
+      {/* Active Pin Repositioning Status Banner */}
+      {repositioningPin && (
+        <div
+          role="status"
+          data-testid="map-reposition-banner"
+          className="absolute bottom-[calc(max(1rem,env(safe-area-inset-bottom,0px))+var(--dd-vv-bottom,0px)+9.25rem)] left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-red-500/70 bg-[#111111]/95 px-3 py-1.5 text-[11px] font-medium text-white shadow-2xl shadow-black/80 backdrop-blur-md"
+        >
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500"
+          />
+          <span className="truncate">{t('map.repositioningBanner')}</span>
+          <button
+            type="button"
+            data-testid="map-reposition-cancel"
+            aria-label={t('map.repositioningCancelAria')}
+            onClick={cancelRepositioning}
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {/* Compact Square Contact Card Preview on Pin Tap */}
       {previewMarker && (() => {

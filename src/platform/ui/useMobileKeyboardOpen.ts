@@ -54,14 +54,24 @@ export function isEditableKeyboardElement(element: Element | null): boolean {
   return false;
 }
 
-function getViewportMetrics(): { width: number; height: number; windowHeight: number } {
+function getViewportMetrics(): {
+  width: number;
+  height: number;
+  windowHeight: number;
+  scale: number;
+} {
   const vv = globalThis.visualViewport;
   const windowHeight = globalThis.innerHeight || 0;
   const windowWidth = globalThis.innerWidth || 0;
+  const scale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
+  // Normalize visualViewport height by pinch/page zoom scale so browser zoom never mimics a soft keyboard
+  const scaledHeight =
+    vv && Number.isFinite(vv.height) && vv.height > 0 ? vv.height * scale : windowHeight;
   return {
-    width: vv && Number.isFinite(vv.width) && vv.width > 0 ? vv.width : windowWidth,
-    height: vv && Number.isFinite(vv.height) && vv.height > 0 ? vv.height : windowHeight,
+    width: vv && Number.isFinite(vv.width) && vv.width > 0 ? vv.width * scale : windowWidth,
+    height: Math.min(windowHeight || scaledHeight, scaledHeight),
     windowHeight,
+    scale,
   };
 }
 

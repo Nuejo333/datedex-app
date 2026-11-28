@@ -5,10 +5,13 @@
  * and nationality metadata from full `DecryptedPin` records.
  */
 import {
+  computeHaversineDistanceKm,
   geocodeOfflineCity,
   resolvePinLocation,
   resolveSecondaryNationalityLocation,
 } from '../countries/locationResolver';
+
+const CUSTOM_COORD_PRESERVE_RADIUS_KM = 250;
 import type { CityFilterDimension } from '../filters/pinCityFilters';
 import type { DecryptedPin } from '../models/pin';
 import type { MapMarker, MapNationalityScope } from './types';
@@ -149,8 +152,37 @@ export function resolveMarkerForCityDimension(
     return marker;
   }
 
-  // Primary pin hierarchy: geocodable birthCity -> Main Roots capital -> saved fallback coordinates
+  // Primary pin hierarchy: geocodable birthCity -> custom dragged coords -> Main Roots capital
   const birthCity = (marker.birthCity ?? '').trim();
+  if (birthCity.length > 0) {
+    const geocodedBirth = geocodeOfflineCity(birthCity, roots);
+    if (geocodedBirth) {
+      // Preserve exact user-dragged / long-pressed coordinates when already within the matched city's region
+      const withinCityRegion =
+        Number.isFinite(marker.latitude) &&
+        Number.isFinite(marker.longitude) &&
+        computeHaversineDistanceKm(
+          marker.latitude,
+          marker.longitude,
+          geocodedBirth.latitude,
+          geocodedBirth.longitude,
+        ) <= CUSTOM_COORD_PRESERVE_RADIUS_KM;
+      return {
+        ...marker,
+        city: geocodedBirth.city,
+        latitude: withinCityRegion ? marker.latitude : geocodedBirth.latitude,
+        longitude: withinCityRegion ? marker.longitude : geocodedBirth.longitude,
+      };
+    }
+    // Preserve custom user-repositioned coordinates when birthCity is an unlisted/coordinate label
+    if (Number.isFinite(marker.latitude) && Number.isFinite(marker.longitude)) {
+      return {
+        ...marker,
+        city: birthCity,
+      };
+    }
+  }
+
   const resolved = resolvePinLocation({
     birthCity,
     nationalities: roots,

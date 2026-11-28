@@ -138,7 +138,7 @@ describe('PinEditorDialog', () => {
     expect(
       Boolean(
         subtitle.compareDocumentPosition(screen.getByTestId('pin-section-1')) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
+        Node.DOCUMENT_POSITION_FOLLOWING,
       ),
     ).toBe(true);
 
@@ -617,5 +617,47 @@ describe('PinEditorDialog', () => {
       Object.defineProperty(globalThis, 'innerWidth', { configurable: true, value: origInnerW });
       Object.defineProperty(globalThis, 'innerHeight', { configurable: true, value: origInnerH });
     }
+  });
+
+  it('pre-populates birthCity, livingCity, metCity, and Main Roots from droppedCoordinate and preserves exact held coordinates on save', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <LanguageProvider initialLocale="en">
+        <PinEditorDialog
+          open
+          initialPin={null}
+          droppedCoordinate={{ latitude: 48.8612, longitude: 2.3411 }}
+          nextEntryNumber={1}
+          onClose={vi.fn()}
+          onSave={onSave}
+        />
+      </LanguageProvider>,
+    );
+
+    expect(screen.getByLabelText(/Main Roots/i)).toHaveValue('FR');
+    expect(screen.getByLabelText('City Where They Were Born')).toHaveValue('Paris');
+    expect(screen.getByLabelText('City Where They Live')).toHaveValue('Paris');
+    expect(screen.getByLabelText('City Where We Met')).toHaveValue('Paris');
+
+    await user.type(screen.getByLabelText('Name *'), 'Camille');
+    await user.click(screen.getByRole('button', { name: 'Save #1' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledTimes(1);
+    });
+
+    const saved = onSave.mock.calls[0]?.[0];
+    expect(saved).toMatchObject({
+      name: 'Camille',
+      nationalityCode: 'FR',
+      city: 'Paris',
+      birthCity: 'Paris',
+      livingCity: 'Paris',
+      metCity: 'Paris',
+    });
+    expect(saved.latitude).toBeCloseTo(48.8612, 4);
+    expect(saved.longitude).toBeCloseTo(2.3411, 4);
   });
 });

@@ -155,6 +155,104 @@ export function resolveSecondaryNationalityLocation(
 }
 
 /**
+ * Reverse-geocoded city and country metadata resolved from a held/dropped WGS84 coordinate.
+ */
+export interface ReverseGeocodedLocation {
+  city: string;
+  countryCode: string;
+  region?: string | null;
+  latitude: number;
+  longitude: number;
+  /** True when the coordinate matched a known city/town in `GLOBAL_CITIES` within proximity threshold. */
+  isCatalogMatch: boolean;
+  /** Approximate great-circle distance in kilometers to the matched city or country capital. */
+  distanceKm: number;
+}
+
+const EARTH_RADIUS_KM = 6371;
+const REVERSE_GEOCODE_CITY_MAX_KM = 250;
+
+/**
+ * Computes the great-circle Haversine distance in kilometers between two WGS84 coordinates.
+ * @param {number} latA - First point latitude in degrees.
+ * @param {number} lngA - First point longitude in degrees.
+ * @param {number} latB - Second point latitude in degrees.
+ * @param {number} lngB - Second point longitude in degrees.
+ * @returns {number} Distance in kilometers.
+ */
+export function computeHaversineDistanceKm(
+  latA: number,
+  lngA: number,
+  latB: number,
+  lngB: number,
+): number {
+  const toRad = Math.PI / 180;
+  const dLat = (latB - latA) * toRad;
+  const dLng = (lngB - lngA) * toRad;
+  const sinHalfLat = Math.sin(dLat / 2);
+  const sinHalfLng = Math.sin(dLng / 2);
+  const a =
+    sinHalfLat * sinHalfLat +
+    Math.cos(latA * toRad) * Math.cos(latB * toRad) * sinHalfLng * sinHalfLng;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+  return EARTH_RADIUS_KM * c;
+}
+
+/**
+ * Reverse-geocodes an arbitrary WGS84 `(latitude, longitude)` coordinate against the offline
+ * `GLOBAL_CITIES` and `COUNTRIES` catalogs. Matches the nearest catalog city/town within 250 km,
+ * or falls back cleanly to formatted coordinates paired with the nearest country code.
+ * @param {number} latitude - WGS84 latitude in degrees (`-90..90`).
+ * @param {number} longitude - WGS84 longitude in degrees (`-180..180`).
+ * @returns {ReverseGeocodedLocation} Resolved city label, country code, and exact held coordinates.
+ */
+export function reverseGeocodeOfflineCoordinate(
+  latitude: number,
+  longitude: number,
+): ReverseGeocodedLocation {
+  const clampedLat = Number(Math.min(90, Math.max(-90, latitude)).toFixed(5));
+  const clampedLng = Number(Math.min(180, Math.max(-180, longitude)).toFixed(5));
+
+  let bestCity: CityCoordinateEntry | null = null;
+  let bestDistanceKm = Infinity;
+
+  for (const entry of GLOBAL_CITIES) {
+    const dist = computeHaversineDistanceKm(
+      clampedLat,
+      clampedLng,
+      entry.latitude,
+      entry.longitude,
+    );
+    if (dist < bestDistanceKm) {
+      bestDistanceKm = dist;
+      bestCity = entry;
+    }
+  }
+
+  if (bestCity && bestDistanceKm <= REVERSE_GEOCODE_CITY_MAX_KM) {
+    return {
+      city: bestCity.city,
+      countryCode: bestCity.countryCode,
+      region: bestCity.region ?? null,
+      latitude: clampedLat,
+      longitude: clampedLng,
+      isCatalogMatch: true,
+      distanceKm: Number(bestDistanceKm.toFixed(1)),
+    };
+  }
+
+  return {
+    city: `${clampedLat.toFixed(2)}, ${clampedLng.toFixed(2)}`,
+    countryCode: bestCity?.countryCode ?? DEFAULT_FALLBACK_COORDINATE.nationalityCode,
+    region: null,
+    latitude: clampedLat,
+    longitude: clampedLng,
+    isCatalogMatch: false,
+    distanceKm: Number((Number.isFinite(bestDistanceKm) ? bestDistanceKm : 0).toFixed(1)),
+  };
+}
+
+/**
  * Resolves map pin coordinates and display city label using the Datédex hierarchy:
  * 1. If `birthCity` is provided and geocodable, pin uses that city's coordinates and label.
  * 2. Otherwise fall back to the capital of the primary nationality (`Main Roots`),
