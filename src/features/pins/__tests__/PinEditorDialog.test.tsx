@@ -454,25 +454,41 @@ describe('PinEditorDialog', () => {
     const scrollBody = screen.getByTestId('pin-editor-scroll-body');
     const footer = screen.getByTestId('pin-editor-footer');
 
-    // Tall responsive mobile sheet + capped desktop sizing
-    expect(dialog.className).toContain('h-[90dvh]');
-    expect(dialog.className).toContain('max-h-[92dvh]');
+    // Tall responsive mobile sheet + keyboard-aware visualViewport sizing + horizontal/zoom lock
+    expect(dialog.className).toContain('open:flex');
+    expect(dialog.className).toContain('flex-col');
+    expect(dialog.className).toContain('90dvh');
+    expect(dialog.className).toContain('92dvh');
+    expect(dialog.className).toContain('--dd-visual-vh');
     expect(dialog.className).toContain('w-[calc(100vw-1rem)]');
     expect(dialog.className).toContain('max-w-2xl');
     expect(dialog.className).toContain('sm:h-auto');
-    expect(dialog.className).toContain('sm:max-h-[88dvh]');
+    expect(dialog.className).toContain('88dvh');
     expect(dialog.className).toContain('overflow-hidden');
+    expect(dialog.className).toContain('overflow-x-hidden');
+    expect(dialog.className).toContain('overscroll-x-none');
+    expect(dialog.className).toContain('touch-manipulation');
 
-    // Fixed header/footer + scrollable overscroll-contained body
+    // Fixed header/footer + smooth single-container vertical touch scroll body with horizontal lock
     expect(header.className).toContain('shrink-0');
     expect(footer.className).toContain('shrink-0');
     expect(scrollBody.className).toContain('flex-1');
     expect(scrollBody.className).toContain('min-h-0');
+    expect(scrollBody.className).toContain('overflow-x-hidden');
     expect(scrollBody.className).toContain('overflow-y-auto');
-    expect(scrollBody.className).toContain('overscroll-contain');
-    expect(scrollBody.className).toContain('pb-6');
+    expect(scrollBody.className).toContain('overscroll-x-none');
+    expect(scrollBody.className).toContain('overscroll-y-contain');
+    expect(scrollBody.className).toContain('touch-pan-y');
+    expect(scrollBody.className).toContain('2.5rem+env(safe-area-inset-bottom');
 
-    // Dragging starting inside a form input and releasing outside must NOT dismiss the dialog
+    // Every section declares scroll-mt-4 and overflow-x-hidden to prevent horizontal drift
+    for (let i = 1; i <= 6; i += 1) {
+      const sectionEl = screen.getByTestId(`pin-section-${i}`);
+      expect(sectionEl.className).toContain('scroll-mt-4');
+      expect(sectionEl.className).toContain('overflow-x-hidden');
+    }
+
+    // Dragging starting inside a form input or vertical touch-drag along the edge must NOT dismiss
     const nameInput = screen.getByLabelText('Name *');
     vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
       left: 10,
@@ -488,14 +504,26 @@ describe('PinEditorDialog', () => {
     const closeSpy = vi.fn();
     dialog.close = closeSpy;
 
-    fireEvent(
-      nameInput,
-      new MouseEvent('pointerdown', { bubbles: true, clientX: 50, clientY: 120 }),
-    );
-    fireEvent(
-      dialog,
-      new MouseEvent('pointerup', { bubbles: true, clientX: 2, clientY: 10 }),
-    );
+    const makePointer = (
+      type: string,
+      clientX: number,
+      clientY: number,
+      pointerId: number,
+    ): MouseEvent => {
+      const ev = new MouseEvent(type, { bubbles: true, clientX, clientY });
+      Object.defineProperty(ev, 'isPrimary', { value: true });
+      Object.defineProperty(ev, 'pointerId', { value: pointerId });
+      return ev;
+    };
+
+    fireEvent(nameInput, makePointer('pointerdown', 50, 120, 1));
+    fireEvent(dialog, makePointer('pointerup', 2, 10, 1));
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    // Vertical scroll drag starting near the backdrop edge (> 10px travel) must NOT dismiss either
+    fireEvent(dialog, makePointer('pointerdown', 4, 300, 2));
+    fireEvent(dialog, makePointer('pointermove', 4, 240, 2));
+    fireEvent(dialog, makePointer('pointerup', 4, 240, 2));
     expect(closeSpy).not.toHaveBeenCalled();
   });
 });

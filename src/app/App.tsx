@@ -631,7 +631,7 @@ function AppShell(): React.JSX.Element {
   ];
 
   return (
-    <div className="min-h-dvh bg-black text-white">
+    <div className="min-h-dvh w-full overflow-x-clip overscroll-x-none bg-black text-white">
       {/* Persistently anchored top header, 4-card stats bar, and Sponsored banner */}
       <div
         data-testid="sticky-top-chrome"
@@ -664,7 +664,7 @@ function AppShell(): React.JSX.Element {
         )}
       </div>
 
-      <main className="mx-auto max-w-2xl space-y-4 px-4 pt-4 pb-28">
+      <main className="mx-auto w-full max-w-2xl space-y-4 overflow-x-clip px-4 pt-4 pb-28">
 
         {activeTab === 'pokedex' && (
           <>

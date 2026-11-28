@@ -649,7 +649,7 @@ export function PinEditorDialog({
       closedby="any"
       aria-labelledby="pin-editor-title"
       data-testid="pin-editor-dialog"
-      className="dd-dialog h-[90dvh] max-h-[92dvh] w-[calc(100vw-1rem)] max-w-2xl overflow-hidden sm:h-auto sm:max-h-[88dvh]"
+      className="dd-dialog open:flex flex-col h-[min(90dvh,calc(var(--dd-visual-vh,100dvh)-1rem))] max-h-[min(92dvh,calc(var(--dd-visual-vh,100dvh)-1rem))] w-[calc(100vw-1rem)] max-w-2xl overflow-hidden overflow-x-hidden overscroll-x-none touch-manipulation sm:h-auto sm:max-h-[min(88dvh,calc(var(--dd-visual-vh,100dvh)-2rem))]"
     >
       {open && (
         <>
@@ -713,11 +713,11 @@ export function PinEditorDialog({
       <form
         onSubmit={(e) => void handleSubmit(e)}
         noValidate
-        className="flex min-h-0 flex-auto flex-col overflow-hidden bg-black"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden overflow-x-hidden bg-black sm:flex-auto"
       >
         <div
           data-testid="pin-editor-scroll-body"
-          className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain bg-black px-4 py-4 pb-6 sm:flex-auto sm:space-y-6 sm:px-5"
+          className="dd-dialog-body min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto overscroll-x-none overscroll-y-contain touch-pan-y bg-black px-4 py-4 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:flex-auto sm:space-y-6 sm:px-5"
         >
           {/* ==============================================================
               SECTION 1: Identity & Appearance
@@ -725,7 +725,7 @@ export function PinEditorDialog({
           <section
             data-testid="pin-section-1"
             aria-labelledby="pin-section-1-title"
-            className="space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-4"
+            className="min-w-0 max-w-full scroll-mt-4 space-y-4 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4"
           >
             <h2
               id="pin-section-1-title"
@@ -755,7 +755,7 @@ export function PinEditorDialog({
                   <div
                     id={emojiPanelId}
                     data-testid="appearance-emoji-popover"
-                    className="dd-popover-panel absolute top-full left-0 z-50 mt-2 w-[min(86vw,380px)] space-y-3 rounded-2xl border border-white/20 bg-black p-3.5 shadow-2xl shadow-black/90"
+                    className="dd-popover-panel absolute top-full left-0 z-50 mt-2 w-[min(calc(100vw-3rem),380px)] space-y-3 rounded-2xl border border-white/20 bg-black p-3.5 shadow-2xl shadow-black/90"
                   >
                     {/* Gender Toggle: Women 👩 / Men 👨 */}
                     <div
@@ -878,7 +878,7 @@ export function PinEditorDialog({
                             }
                           }}
                           placeholder={t('pinEditor.customEmojiPlaceholder')}
-                          className="dd-input py-1.5 text-sm"
+                          className="dd-input min-w-0 py-1.5 text-base sm:text-sm"
                         />
                         <button
                           type="button"
@@ -918,8 +918,8 @@ export function PinEditorDialog({
             </div>
 
             {/* Age (18-99), Birth Year / DOB */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid min-w-0 grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-age"
                   className="mb-1 block text-xs font-medium text-neutral-300"
@@ -936,12 +936,12 @@ export function PinEditorDialog({
                   value={age}
                   onChange={(e) => setAge(e.target.value)}
                   placeholder="26"
-                  className="dd-input"
+                  className="dd-input text-base"
                 />
                 <span className="dd-error-msg">{t('pinEditor.ageError')}</span>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-birth-dob"
                   className="mb-1 block text-xs font-medium text-neutral-300"
@@ -956,14 +956,14 @@ export function PinEditorDialog({
                   value={birthYearOrDob}
                   onChange={(e) => setBirthYearOrDob(e.target.value)}
                   placeholder={t('pinEditor.birthYearDobPlaceholder')}
-                  className="dd-input"
+                  className="dd-input text-base"
                 />
               </div>
             </div>
 
             {/* Height Selector & Instagram Handle */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid min-w-0 grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-height"
                   className="mb-1 block text-xs font-medium text-neutral-300"
@@ -975,7 +975,7 @@ export function PinEditorDialog({
                   name="heightCm"
                   value={heightCm}
                   onChange={(e) => setHeightCm(e.target.value)}
-                  className="dd-input text-xs"
+                  className="dd-input min-w-0 text-base sm:text-xs"
                 >
                   <option value="">{t('pinEditor.heightSelectPlaceholder')}</option>
                   {HEIGHT_OPTIONS.map((opt) => (
@@ -986,7 +986,7 @@ export function PinEditorDialog({
                 </select>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-instagram"
                   className="mb-1 block text-xs font-medium text-neutral-300"
@@ -1004,7 +1004,7 @@ export function PinEditorDialog({
                   value={instagramHandle}
                   onChange={(e) => setInstagramHandle(e.target.value)}
                   placeholder={t('pinEditor.instagramPlaceholder')}
-                  className="dd-input"
+                  className="dd-input text-base"
                 />
               </div>
             </div>
@@ -1051,7 +1051,7 @@ export function PinEditorDialog({
                     )
                   }
                   placeholder={t('pinEditor.customTraitPlaceholder')}
-                  className="dd-input flex-1 py-1.5 text-xs"
+                  className="dd-input min-w-0 flex-1 py-1.5 text-base sm:text-xs"
                 />
                 <button
                   type="button"
@@ -1144,7 +1144,7 @@ export function PinEditorDialog({
           <section
             data-testid="pin-section-2"
             aria-labelledby="pin-section-2-title"
-            className="space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-4"
+            className="min-w-0 max-w-full scroll-mt-4 space-y-4 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4"
           >
             <h2
               id="pin-section-2-title"
@@ -1157,8 +1157,8 @@ export function PinEditorDialog({
             {/* Multi-Nationality Stack (Main Roots, 2nd Roots, 3rd Roots, ...) */}
             <div className="space-y-2.5" data-testid="multi-nationality-stack">
               {nationalities.map((code, idx) => (
-                <div key={`root-slot-${idx}`} className="flex items-end gap-2">
-                  <div className="flex-1">
+                <div key={`root-slot-${idx}`} className="flex min-w-0 items-end gap-2">
+                  <div className="min-w-0 flex-1">
                     <label
                       htmlFor={`pin-root-${idx}`}
                       className="mb-1 flex items-center justify-between text-xs font-medium text-neutral-300"
@@ -1175,7 +1175,7 @@ export function PinEditorDialog({
                       name={`nationalityRoot_${idx}`}
                       value={code}
                       onChange={(e) => setRootAtIndex(idx, e.target.value)}
-                      className="dd-input text-xs"
+                      className="dd-input min-w-0 text-base sm:text-xs"
                     >
                       {COUNTRIES.map((c) => (
                         <option key={c.code} value={c.code}>
@@ -1277,7 +1277,7 @@ export function PinEditorDialog({
           <section
             data-testid="pin-section-3"
             aria-labelledby="pin-section-3-title"
-            className="space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-4"
+            className="min-w-0 max-w-full scroll-mt-4 space-y-4 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4"
           >
             <h2
               id="pin-section-3-title"
@@ -1287,8 +1287,8 @@ export function PinEditorDialog({
               {t('pinEditor.section3Title')}
             </h2>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-date-met"
                   className="mb-1 block text-xs font-medium text-neutral-200"
@@ -1308,11 +1308,11 @@ export function PinEditorDialog({
                       setFirstIntimateDate(computeAutoFirstIntimateDate(nextDateMet, datesToBed));
                     }
                   }}
-                  className="dd-input"
+                  className="dd-input text-base"
                 />
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-how-we-met"
                   className="mb-1 block text-xs font-medium text-neutral-200"
@@ -1324,7 +1324,7 @@ export function PinEditorDialog({
                   name="metChannel"
                   value={metChannel}
                   onChange={(e) => setMetChannel(e.target.value as MetChannel)}
-                  className="dd-input text-sm"
+                  className="dd-input min-w-0 text-base sm:text-sm"
                 >
                   {availableChannels.map((opt) => (
                     <option key={opt} value={opt}>
@@ -1352,28 +1352,28 @@ export function PinEditorDialog({
                   value={introducedByFriend}
                   onChange={(e) => setIntroducedByFriend(e.target.value)}
                   placeholder={t('pinEditor.friendIntroPlaceholder')}
-                  className="dd-input"
+                  className="dd-input text-base"
                 />
               </div>
             )}
 
             {/* Total Spent on Dates (Currency + Numeric Amount) & Status / Dynamic */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-spent-amount"
                   className="mb-1 block text-xs font-medium text-neutral-200"
                 >
                   {t('pinEditor.totalSpentLabel')}
                 </label>
-                <div className="flex gap-2">
+                <div className="flex min-w-0 gap-2">
                   <select
                     id="pin-spent-currency"
                     name="spentCurrency"
                     aria-label={t('pinEditor.spentCurrencyAria')}
                     value={spentCurrency}
                     onChange={(e) => setSpentCurrency(e.target.value as SpentCurrency)}
-                    className="dd-input w-28 shrink-0 text-xs"
+                    className="dd-input w-28 shrink-0 text-base sm:text-xs"
                   >
                     {SpentCurrencySchema.options.map((curr) => (
                       <option key={curr} value={curr}>
@@ -1391,12 +1391,12 @@ export function PinEditorDialog({
                     value={spentAmount}
                     onChange={(e) => setSpentAmount(e.target.value)}
                     placeholder={t('pinEditor.spentAmountPlaceholder')}
-                    className="dd-input flex-1"
+                    className="dd-input min-w-0 flex-1 text-base"
                   />
                 </div>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-status"
                   className="mb-1 block text-xs font-medium text-neutral-200"
@@ -1410,7 +1410,7 @@ export function PinEditorDialog({
                   onChange={(e) =>
                     setRelationshipStatus(e.target.value as RelationshipStatus)
                   }
-                  className="dd-input text-sm"
+                  className="dd-input min-w-0 text-base sm:text-sm"
                 >
                   {RelationshipStatusSchema.options.map((opt) => (
                     <option key={opt} value={opt}>
@@ -1428,7 +1428,7 @@ export function PinEditorDialog({
           <section
             data-testid="pin-section-4"
             aria-labelledby="pin-section-4-title"
-            className="space-y-4 rounded-2xl border border-red-500/35 bg-[#080808] p-4"
+            className="min-w-0 max-w-full scroll-mt-4 space-y-4 overflow-x-hidden rounded-2xl border border-red-500/35 bg-[#080808] p-4"
           >
             <h2
               id="pin-section-4-title"
@@ -1438,8 +1438,8 @@ export function PinEditorDialog({
               {t('pinEditor.section4Title')}
             </h2>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-intimacy-level"
                   className="mb-1 block text-xs font-medium text-neutral-300"
@@ -1461,7 +1461,7 @@ export function PinEditorDialog({
                       setFirstIntimateDate(computeAutoFirstIntimateDate(dateMet, datesToBed));
                     }
                   }}
-                  className="dd-input text-sm"
+                  className="dd-input min-w-0 text-base sm:text-sm"
                 >
                   {CANONICAL_INTIMACY_LEVELS.map((opt) => (
                     <option key={opt} value={opt}>
@@ -1471,7 +1471,7 @@ export function PinEditorDialog({
                 </select>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-dates-to-bed"
                   className="mb-1 block text-xs font-medium text-neutral-300"
@@ -1492,7 +1492,7 @@ export function PinEditorDialog({
                       );
                     }
                   }}
-                  className="dd-input text-sm"
+                  className="dd-input min-w-0 text-base sm:text-sm"
                 >
                   <option value="">{t('pinEditor.dates2BedUnset')}</option>
                   <option value="0">{t('pinEditor.dates2Bed0')}</option>
@@ -1506,8 +1506,8 @@ export function PinEditorDialog({
             </div>
 
             {/* First Intimate Date (auto-populated for Sex + Dates2Bed; always manually editable) & Hookup City */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0">
                 <label
                   htmlFor="pin-first-intimate-date"
                   className="mb-1 block text-xs font-medium text-neutral-300"
@@ -1523,7 +1523,7 @@ export function PinEditorDialog({
                     firstIntimateDateManualRef.current = true;
                     setFirstIntimateDate(e.target.value);
                   }}
-                  className="dd-input"
+                  className="dd-input text-base"
                 />
               </div>
 
@@ -1616,7 +1616,7 @@ export function PinEditorDialog({
                     )
                   }
                   placeholder={t('pinEditor.customLocationPlaceholder')}
-                  className="dd-input flex-1 py-1.5 text-xs"
+                  className="dd-input min-w-0 flex-1 py-1.5 text-base sm:text-xs"
                 />
                 <button
                   type="button"
@@ -1677,7 +1677,7 @@ export function PinEditorDialog({
                     )
                   }
                   placeholder={t('pinEditor.customIntimateTagPlaceholder')}
-                  className="dd-input flex-1 py-1.5 text-xs"
+                  className="dd-input min-w-0 flex-1 py-1.5 text-base sm:text-xs"
                 />
                 <button
                   type="button"
@@ -1703,7 +1703,7 @@ export function PinEditorDialog({
           <section
             data-testid="pin-section-5"
             aria-labelledby="pin-section-5-title"
-            className="space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-4"
+            className="min-w-0 max-w-full scroll-mt-4 space-y-4 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4"
           >
             <h2
               id="pin-section-5-title"
@@ -1728,7 +1728,7 @@ export function PinEditorDialog({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder={t('pinEditor.storyPlaceholder')}
-                className="dd-input resize-y"
+                className="dd-input resize-y text-base"
               />
             </div>
 
@@ -1747,7 +1747,7 @@ export function PinEditorDialog({
                 value={highlights}
                 onChange={(e) => setHighlights(e.target.value)}
                 placeholder={t('pinEditor.highlightsPlaceholder')}
-                className="dd-input resize-y"
+                className="dd-input resize-y text-base"
               />
             </div>
 
@@ -1781,7 +1781,7 @@ export function PinEditorDialog({
           <section
             data-testid="pin-section-6"
             aria-labelledby="pin-section-6-title"
-            className="space-y-3 rounded-2xl border border-white/15 bg-[#080808] p-4"
+            className="min-w-0 max-w-full scroll-mt-4 space-y-3 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2

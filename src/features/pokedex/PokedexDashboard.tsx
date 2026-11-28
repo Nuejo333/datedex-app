@@ -143,16 +143,19 @@ export function PokedexDashboard({
     activeCityFilter.dimension !== 'all' || activeCityFilter.city.trim().length > 0;
 
   return (
-    <div className="space-y-5">
+    <div
+      data-testid="pokedex-dashboard"
+      className="w-full max-w-full space-y-5 overflow-x-hidden overscroll-x-none touch-pan-y"
+    >
       {/* World Coverage + Top Nationalities */}
-      <section className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-2xl border border-white/15 bg-[#080808] p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-200 uppercase">
-              <Globe className="h-4 w-4 text-red-500" aria-hidden="true" />
-              {t('pokedex.worldCoverage')}
+      <section className="grid min-w-0 gap-3 sm:grid-cols-2">
+        <div className="min-w-0 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-neutral-200 uppercase">
+              <Globe className="h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
+              <span className="truncate">{t('pokedex.worldCoverage')}</span>
             </h2>
-            <span className="text-sm font-bold text-red-400">
+            <span className="shrink-0 text-sm font-bold text-red-400">
               {coverage.unlockedCount}/{coverage.totalCountries} ({coverage.percentage}%)
             </span>
           </div>
@@ -171,7 +174,7 @@ export function PokedexDashboard({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-white/15 bg-[#080808] p-4">
+        <div className="min-w-0 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4">
           <h2 className="mb-2.5 text-xs font-semibold text-neutral-200 uppercase">
             {t('pokedex.topNationalities')}
           </h2>
@@ -180,11 +183,11 @@ export function PokedexDashboard({
           ) : (
             <ul className="space-y-1.5">
               {topNationalities.map((nat) => (
-                <li key={nat.code} className="flex items-center justify-between text-xs">
-                  <span className="text-neutral-200">
+                <li key={nat.code} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate text-neutral-200">
                     {nat.flag} {nat.name}
                   </span>
-                  <span className="font-mono text-neutral-400">
+                  <span className="shrink-0 font-mono text-neutral-400">
                     {nat.count} • {nat.avgRating.toFixed(1)} / 10
                   </span>
                 </li>
@@ -195,7 +198,7 @@ export function PokedexDashboard({
       </section>
 
       {/* Achievement Badges (0–10 is the sole official rating scale; 1–5 star distribution removed) */}
-      <section className="rounded-2xl border border-white/15 bg-[#080808] p-4">
+      <section className="min-w-0 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4">
         <h2 className="mb-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-200 uppercase">
           <Award className="h-3.5 w-3.5 text-red-500" aria-hidden="true" />
           {t('pokedex.achievementBadges')}
@@ -209,7 +212,7 @@ export function PokedexDashboard({
               <span
                 key={badge.id}
                 title={badgeDesc}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                className={`max-w-full rounded-lg border px-2.5 py-1 text-[11px] font-medium break-words ${
                   badge.unlocked
                     ? 'border-red-500/50 bg-red-600/20 text-white'
                     : 'border-white/15 bg-[#111111] text-neutral-400'
@@ -224,10 +227,10 @@ export function PokedexDashboard({
       </section>
 
       {/* Search & Filters (including synchronized Birth / Living / Met City filters) */}
-      <section className="space-y-2.5 rounded-2xl border border-white/15 bg-[#080808] p-4">
+      <section className="min-w-0 space-y-2.5 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4">
         <div className="relative">
           <Search
-            className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-neutral-400"
+            className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-neutral-400"
             aria-hidden="true"
           />
           <input
@@ -236,16 +239,16 @@ export function PokedexDashboard({
             value={filter.searchQuery}
             onChange={(e) => setFilter((prev) => ({ ...prev, searchQuery: e.target.value }))}
             placeholder={t('pokedex.searchPlaceholder')}
-            className="dd-input pl-9 text-sm"
+            className="dd-input pl-9 text-base sm:text-sm"
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
           <select
             aria-label={t('pokedex.filterCountryAria')}
             value={filter.nationalityCode}
             onChange={(e) => setFilter((prev) => ({ ...prev, nationalityCode: e.target.value }))}
-            className="dd-input text-xs"
+            className="dd-input min-w-0 text-base sm:text-xs"
           >
             <option value="ALL">{t('pokedex.allCountries')}</option>
             {representedCountries.map((code) => (
@@ -264,7 +267,7 @@ export function PokedexDashboard({
                 status: e.target.value as RelationshipStatus | 'all',
               }))
             }
-            className="dd-input text-xs"
+            className="dd-input min-w-0 text-base sm:text-xs"
           >
             <option value="all">{t('pokedex.allStatuses')}</option>
             {RelationshipStatusSchema.options.map((opt) => (
@@ -280,7 +283,7 @@ export function PokedexDashboard({
             onChange={(e) =>
               setFilter((prev) => ({ ...prev, channel: e.target.value as MetChannel | 'all' }))
             }
-            className="dd-input text-xs"
+            className="dd-input min-w-0 text-base sm:text-xs"
           >
             <option value="all">{t('pokedex.allChannels')}</option>
             {MetChannelSchema.options.map((opt) => (
@@ -299,7 +302,7 @@ export function PokedexDashboard({
                 sortBy: e.target.value as PokedexFilter['sortBy'],
               }))
             }
-            className="dd-input text-xs"
+            className="dd-input min-w-0 text-base sm:text-xs"
           >
             <option value="chronological">{t('pokedex.sortChronological')}</option>
             <option value="recent">{t('pokedex.sortRecent')}</option>
@@ -311,7 +314,7 @@ export function PokedexDashboard({
         {/* Synchronized City Filter Row: All Cities / Born in / Lives in / Met in */}
         <div
           data-testid="pokedex-city-filter"
-          className="flex flex-wrap items-center gap-2 border-t border-white/15 pt-2.5"
+          className="flex min-w-0 flex-wrap items-center gap-2 border-t border-white/15 pt-2.5"
         >
           <MapPin className="h-3.5 w-3.5 shrink-0 text-red-500" aria-hidden="true" />
           <select
@@ -326,7 +329,7 @@ export function PokedexDashboard({
                 : '';
               updateCityFilter({ dimension: nextDimension, city: keepCity });
             }}
-            className="dd-input w-auto min-w-[120px] flex-1 py-1.5 text-xs"
+            className="dd-input min-w-0 flex-1 py-1.5 text-base sm:text-xs"
           >
             <option value="all">{t('cityFilter.allCities')}</option>
             <option value="birthCity">{t('cityFilter.bornIn')}</option>
@@ -344,7 +347,7 @@ export function PokedexDashboard({
                 city: e.target.value,
               })
             }
-            className="dd-input w-auto min-w-[130px] flex-1 py-1.5 text-xs"
+            className="dd-input min-w-0 flex-1 py-1.5 text-base sm:text-xs"
           >
             <option value="">{t('cityFilter.allValues')}</option>
             {cityOptions.map((cityName) => (
@@ -360,7 +363,7 @@ export function PokedexDashboard({
               data-testid="pokedex-city-filter-clear"
               aria-label={t('cityFilter.clearAria')}
               onClick={() => updateCityFilter(EMPTY_CITY_FILTER)}
-              className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-[#111111] px-2.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-white/10 hover:text-white"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-white/15 bg-[#111111] px-2.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-white/10 hover:text-white"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
               {t('cityFilter.clear')}
@@ -376,7 +379,7 @@ export function PokedexDashboard({
           <p className="mt-1 text-xs text-neutral-400">{t('pokedex.emptySubtitle')}</p>
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2" data-testid="pokedex-cards">
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2" data-testid="pokedex-cards">
           {filtered.map((pin) => {
             const display = maskPinForDiscreet(pin, discreetMode);
             const flag = getCountryFlag(pin.nationalityCode);
@@ -392,7 +395,7 @@ export function PokedexDashboard({
                 type="button"
                 data-testid={`pokedex-card-${pin.id}`}
                 onClick={() => onSelectPin(pin)}
-                className="flex items-start gap-3 rounded-2xl border border-white/15 bg-[#080808] p-3.5 text-left transition hover:border-red-500/60 hover:bg-[#111111]"
+                className="flex min-w-0 max-w-full items-start gap-3 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-3.5 text-left transition hover:border-red-500/60 hover:bg-[#111111]"
               >
                 {display.displayPhotoUrl ? (
                   <img

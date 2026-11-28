@@ -38,6 +38,8 @@ html,
 body {
   background-color: var(--datedex-bg);
   color: var(--datedex-fg);
+  overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
 @supports not (scrollbar-color: auto) {
@@ -58,9 +60,13 @@ body {
 @layer components {
   dialog.dd-dialog:modal {
     overscroll-behavior: contain;
+    overscroll-behavior-x: none;
+    overflow-x: hidden;
+    touch-action: manipulation;
     margin: auto;
-    max-height: min(92dvh, 840px);
+    max-height: min(92dvh, calc(var(--dd-visual-vh, 100dvh) - 1rem), 840px);
     width: min(95vw, 560px);
+    max-width: 100vw;
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 1.25rem;
     background: var(--datedex-bg);
@@ -78,17 +84,95 @@ body {
   dialog.dd-dialog::backdrop {
     overflow: hidden;
     overscroll-behavior: contain;
+    touch-action: none;
     background: rgba(0, 0, 0, 0.85);
     backdrop-filter: blur(6px);
   }
-}
 
-/* Viewport-aware popover progressive enhancement for appearance picker */
-.dd-popover-panel {
-  max-width: min(92vw, 420px);
-  max-height: min(72dvh, 460px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  /* Smooth single-container vertical touch scroll body inside native <dialog> modals
+     with horizontal drift, double-tap zoom, and accidental pinch zoom blocked */
+  .dd-dialog-body {
+    -webkit-overflow-scrolling: touch;
+    overflow-x: hidden;
+    overscroll-behavior-x: none;
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+    scroll-padding-top: 1rem;
+    scroll-padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px));
+  }
+  /* Viewport-aware popover progressive enhancement for appearance picker */
+  .dd-popover-panel {
+    max-width: min(92vw, 420px);
+    max-height: min(72dvh, 460px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* Monochrome white (Character/Mind/Aesthetic/General) and brand red (Bed) range sliders.
+     Allow vertical touch panning (`pan-y`) so swiping vertically over sliders scrolls the modal smoothly. */
+  input[type="range"].dd-range-white {
+    accent-color: #ffffff;
+    touch-action: pan-y;
+    scroll-margin-top: 1rem;
+    scroll-margin-bottom: 1.5rem;
+  }
+
+  input[type="range"].dd-range-red {
+    accent-color: #ef4444;
+    touch-action: pan-y;
+    scroll-margin-top: 1rem;
+    scroll-margin-bottom: 1.5rem;
+  }
+
+  /* Native progress bar styling matching black/white/red palette */
+  progress.dd-progress {
+    accent-color: var(--datedex-accent);
+    background-color: #171717;
+  }
+
+  /* Post-interaction validation styling (:user-invalid + fallback class).
+     Placed in @layer components so Tailwind utilities (w-28, pl-9, py-1.5, sm:text-xs) apply cleanly,
+     while defaulting to >= 16px (1rem) on mobile to prevent iOS Safari focus auto-zoom. */
+  .dd-input {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: var(--datedex-surface);
+    padding: 0.625rem 0.875rem;
+    color: var(--datedex-fg);
+    font-size: 1rem;
+    scroll-margin-top: 1rem;
+    scroll-margin-bottom: 1.5rem;
+    touch-action: manipulation;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .dd-input::placeholder {
+    color: #737373;
+  }
+
+  .dd-input:focus-visible {
+    outline: 2px solid var(--datedex-accent);
+    outline-offset: 2px;
+  }
+
+  .dd-input:is(:user-invalid, .user-invalid-fallback) {
+    border-color: #ef4444;
+    background-color: rgba(127, 29, 29, 0.28);
+  }
+
+  .dd-error-msg {
+    display: none;
+    margin-top: 0.35rem;
+    font-size: 0.75rem;
+    color: #fca5a5;
+  }
+
+  .dd-input:is(:user-invalid, .user-invalid-fallback) + .dd-error-msg {
+    display: block;
+  }
 }
 
 @supports (position-area: block-end) {
@@ -98,58 +182,6 @@ body {
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
-}
-
-/* Monochrome white (Character/Mind/Aesthetic/General) and brand red (Bed) range sliders */
-input[type="range"].dd-range-white {
-  accent-color: #ffffff;
-}
-
-input[type="range"].dd-range-red {
-  accent-color: #ef4444;
-}
-
-/* Native progress bar styling matching black/white/red palette */
-progress.dd-progress {
-  accent-color: var(--datedex-accent);
-  background-color: #171717;
-}
-
-/* Post-interaction validation styling (:user-invalid + fallback class) */
-.dd-input {
-  width: 100%;
-  border-radius: 0.75rem;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: var(--datedex-surface);
-  padding: 0.625rem 0.875rem;
-  color: var(--datedex-fg);
-  font-size: 0.9375rem;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.dd-input::placeholder {
-  color: #737373;
-}
-
-.dd-input:focus-visible {
-  outline: 2px solid var(--datedex-accent);
-  outline-offset: 2px;
-}
-
-.dd-input:is(:user-invalid, .user-invalid-fallback) {
-  border-color: #ef4444;
-  background-color: rgba(127, 29, 29, 0.28);
-}
-
-.dd-error-msg {
-  display: none;
-  margin-top: 0.35rem;
-  font-size: 0.75rem;
-  color: #fca5a5;
-}
-
-.dd-input:is(:user-invalid, .user-invalid-fallback) + .dd-error-msg {
-  display: block;
 }
 
 /* Progressive enhancement fallbacks when accent-color is unsupported */

@@ -97,6 +97,79 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(editorFooter.getByRole('button', { name: 'Cancel' })).toBeVisible();
     await expect(editorFooter.getByRole('button', { name: 'Save #1' })).toBeVisible();
 
+    // Verify smooth single-container vertical scroll properties, ZERO horizontal overflow,
+    // >= 16px mobile form inputs (preventing iOS Safari auto-zoom), full scrollability to lower
+    // sections, pinned header/footer stability, and drag-dismiss safety on mobile
+    await expect(editorDialog).toHaveCSS('overflow-x', 'hidden');
+    await expect(editorDialog).toHaveCSS('touch-action', 'manipulation');
+    await expect(editorScrollBody).toHaveCSS('overflow-x', 'hidden');
+    await expect(editorScrollBody).toHaveCSS('overflow-y', 'auto');
+    await expect(editorScrollBody).toHaveCSS('overscroll-behavior-x', 'none');
+    await expect(editorScrollBody).toHaveCSS('overscroll-behavior-y', 'contain');
+    await expect(editorScrollBody).toHaveCSS('touch-action', 'pan-y');
+
+    const modalOverflowAndFonts = await editorDialog.evaluate((dialogEl) => {
+      const bodyEl = dialogEl.querySelector('[data-testid="pin-editor-scroll-body"]') as HTMLElement;
+      const sections = Array.from(bodyEl.querySelectorAll(':scope > section')) as HTMLElement[];
+      const maxSectionOverflow = sections.reduce(
+        (max, sec) => Math.max(max, sec.scrollWidth - sec.clientWidth),
+        0,
+      );
+      const controls = Array.from(
+        dialogEl.querySelectorAll('input:not([type="range"]):not([type="file"]):not([type="checkbox"]), select, textarea'),
+      ) as HTMLElement[];
+      const minFontSizePx = controls.reduce(
+        (min, ctrl) => Math.min(min, parseFloat(getComputedStyle(ctrl).fontSize)),
+        Infinity,
+      );
+      return {
+        dialogOverflow: dialogEl.scrollWidth - dialogEl.clientWidth,
+        bodyOverflow: bodyEl.scrollWidth - bodyEl.clientWidth,
+        maxSectionOverflow,
+        minFontSizePx,
+      };
+    });
+    expect(modalOverflowAndFonts.dialogOverflow).toBeLessThanOrEqual(1);
+    expect(modalOverflowAndFonts.bodyOverflow).toBeLessThanOrEqual(1);
+    expect(modalOverflowAndFonts.maxSectionOverflow).toBeLessThanOrEqual(1);
+    expect(modalOverflowAndFonts.minFontSizePx).toBeGreaterThanOrEqual(16);
+
+    const scrollMetrics = await editorScrollBody.evaluate((el) => {
+      const initialScrollHeight = el.scrollHeight;
+      const initialClientHeight = el.clientHeight;
+      el.scrollTop = el.scrollHeight;
+      return {
+        scrollHeight: initialScrollHeight,
+        clientHeight: initialClientHeight,
+        scrollTopAfterBottom: el.scrollTop,
+      };
+    });
+    expect(scrollMetrics.scrollHeight).toBeGreaterThan(scrollMetrics.clientHeight + 400);
+    expect(scrollMetrics.scrollTopAfterBottom).toBeGreaterThan(300);
+
+    // Lower sections (Section 5 & Section 6) are reachable above the pinned footer, while header/footer stay pinned
+    const section6Box = await page.getByTestId('pin-section-6').boundingBox();
+    const headerBoxAfterScroll = await editorHeader.boundingBox();
+    const footerBoxAfterScroll = await editorFooter.boundingBox();
+    expect(section6Box).not.toBeNull();
+    expect(section6Box?.y ?? 9999).toBeLessThan(footerBoxAfterScroll?.y ?? 0);
+    expect(Math.abs((headerBoxAfterScroll?.y ?? 0) - (headerBox?.y ?? 0))).toBeLessThanOrEqual(2);
+    expect(Math.abs((footerBoxAfterScroll?.y ?? 0) - (footerBox?.y ?? 0))).toBeLessThanOrEqual(2);
+
+    // Dragging inside the modal body toward the edge must NOT dismiss the dialog
+    const dragStartX = (scrollBox?.x ?? 20) + 120;
+    const dragStartY = (scrollBox?.y ?? 150) + 260;
+    await page.mouse.move(dragStartX, dragStartY);
+    await page.mouse.down();
+    await page.mouse.move(4, dragStartY - 140, { steps: 6 });
+    await page.mouse.up();
+    await expect(editorDialog).toBeVisible();
+
+    // Scroll back to top for filling Section 1–5 fields
+    await editorScrollBody.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+
     await expect(page.getByTestId('pin-section-2').getByRole('searchbox')).toHaveCount(0);
     await expect(page.getByTestId('zero-cloud-badge')).toContainText(
       'Stored on Device Only · Zero Cloud Upload',
@@ -190,6 +263,28 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await page.getByRole('button', { name: 'Active' }).click();
     await expect(page.getByTestId('hud-stats-grid')).toBeVisible();
     await expect(page.getByRole('heading', { name: /Rating Distribution/i })).toHaveCount(0);
+
+    // Verify Pokédex page has zero horizontal overflow and >=16px mobile inputs/selects
+    const pokedexLayoutMetrics = await page.evaluate(() => {
+      const docEl = document.documentElement;
+      const dashboard = document.querySelector('[data-testid="pokedex-dashboard"]') as HTMLElement | null;
+      const controls = dashboard
+        ? (Array.from(dashboard.querySelectorAll('input, select')) as HTMLElement[])
+        : [];
+      const minFontSizePx = controls.reduce(
+        (min, ctrl) => Math.min(min, parseFloat(getComputedStyle(ctrl).fontSize)),
+        Infinity,
+      );
+      return {
+        docOverflow: docEl.scrollWidth - docEl.clientWidth,
+        dashboardOverflow: dashboard ? dashboard.scrollWidth - dashboard.clientWidth : 999,
+        minFontSizePx,
+      };
+    });
+    expect(pokedexLayoutMetrics.docOverflow).toBeLessThanOrEqual(1);
+    expect(pokedexLayoutMetrics.dashboardOverflow).toBeLessThanOrEqual(1);
+    expect(pokedexLayoutMetrics.minFontSizePx).toBeGreaterThanOrEqual(16);
+
     const pokedexCards = page.getByTestId('pokedex-cards');
     await expect(pokedexCards).toContainText('Julia Vance');
     await expect(pokedexCards.getByRole('button').first()).toContainText('#1');

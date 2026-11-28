@@ -150,7 +150,7 @@ export function RealCitySelector({
   const selectValue = customMode ? CUSTOM_CITY_SENTINEL : isKnownCity ? trimmedValue : '';
 
   return (
-    <div data-testid={testId} className="space-y-1.5">
+    <div data-testid={testId} className="min-w-0 space-y-1.5">
       <label htmlFor={id} className="block text-xs font-medium text-neutral-300">
         {label}
       </label>
@@ -170,7 +170,7 @@ export function RealCitySelector({
           setCustomMode(false);
           onChange(picked);
         }}
-        className="dd-input text-sm"
+        className="dd-input min-w-0 text-base sm:text-sm"
       >
         <option value="">{emptyOptionLabel}</option>
         {countryGroups.map((group) => (
@@ -203,7 +203,7 @@ export function RealCitySelector({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={t('citySelector.customInputPlaceholder')}
-          className="dd-input text-sm"
+          className="dd-input min-w-0 text-base sm:text-sm"
         />
       )}
     </div>
