@@ -6,7 +6,11 @@
 import { describe, expect, it } from 'vitest';
 import type { DecryptedPin } from '../../models/pin';
 import type { MapMarker } from '../types';
-import { expandMarkersForNationalityScope, getMarkerPinId } from '../nationalityScope';
+import {
+  expandMarkersForNationalityScope,
+  getMarkerPinId,
+  resolveMarkersForCityDimension,
+} from '../nationalityScope';
 
 const DUAL_PIN: DecryptedPin = {
   id: 'pin-dual',
@@ -102,5 +106,77 @@ describe('nationalityScope', () => {
     // Single-nationality contact still renders exactly 1 pin
     const singlePins = withSecond.filter((m) => getMarkerPinId(m) === SINGLE_PIN.id);
     expect(singlePins).toHaveLength(1);
+  });
+
+  it('resolves pin coordinates to Hong Kong under all/birthCity, Paris under livingCity, and Cannigione under metCity', () => {
+    const hkPin: DecryptedPin = {
+      ...SINGLE_PIN,
+      id: 'pin-hk',
+      name: 'Mei Lin',
+      nationalityCode: 'HK',
+      nationalities: ['HK'],
+      city: 'Hong Kong',
+      birthCity: '',
+      livingCity: 'Paris',
+      metCity: 'Cannigione',
+      latitude: 22.3193,
+      longitude: 114.1694,
+    };
+
+    const baseMarker: MapMarker = {
+      id: hkPin.id,
+      pinId: hkPin.id,
+      nationalityRole: 'primary',
+      nationalities: hkPin.nationalities,
+      label: hkPin.name,
+      city: hkPin.city,
+      birthCity: hkPin.birthCity,
+      livingCity: hkPin.livingCity,
+      metCity: hkPin.metCity,
+      nationalityCode: hkPin.nationalityCode,
+      latitude: hkPin.latitude,
+      longitude: hkPin.longitude,
+      rating: hkPin.rating,
+      isVaultLocked: false,
+    };
+
+    const allResolved = resolveMarkersForCityDimension([baseMarker], 'all');
+    expect(allResolved[0]).toMatchObject({
+      city: 'Hong Kong',
+      latitude: 22.3193,
+      longitude: 114.1694,
+    });
+
+    const bornResolved = resolveMarkersForCityDimension([baseMarker], 'birthCity');
+    expect(bornResolved[0]).toMatchObject({
+      city: 'Hong Kong',
+      latitude: 22.3193,
+      longitude: 114.1694,
+    });
+
+    const livesResolved = resolveMarkersForCityDimension([baseMarker], 'livingCity');
+    expect(livesResolved[0]).toMatchObject({
+      city: 'Paris',
+      latitude: 48.8566,
+      longitude: 2.3522,
+    });
+
+    const metResolved = resolveMarkersForCityDimension([baseMarker], 'metCity');
+    expect(metResolved[0]).toMatchObject({
+      city: 'Cannigione',
+      latitude: 41.1086,
+      longitude: 9.4397,
+    });
+
+    // Unknown livingCity falls back to saved pin coordinates
+    const unknownLiving = resolveMarkersForCityDimension(
+      [{ ...baseMarker, livingCity: 'Unlisted Tiny Cove' }],
+      'livingCity',
+    );
+    expect(unknownLiving[0]).toMatchObject({
+      city: 'Unlisted Tiny Cove',
+      latitude: 22.3193,
+      longitude: 114.1694,
+    });
   });
 });

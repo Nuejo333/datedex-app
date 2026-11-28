@@ -529,4 +529,69 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await page.getByRole('button', { name: 'Back to previous view' }).click();
     await expect(page.getByTestId('import-page')).toHaveCount(0);
   });
+
+  test('relocates Hong Kong pin to Paris under Lives in and Cannigione under Met in, and occludes back-hemisphere pins on 3D globe', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    const mapRegion = page.getByRole('region', { name: 'Datédex Monochrome 3D Map' });
+    await expect(mapRegion).toBeVisible();
+
+    // Log contact: Main Roots = Hong Kong, livingCity = Paris, metCity = Cannigione
+    await page.getByRole('button', { name: 'Log new connection' }).click();
+    await page.getByLabel('Name *').fill('Mei Lin');
+    await page.getByLabel(/Main Roots/i).selectOption('HK');
+
+    const livingCityInput = page.getByRole('combobox', { name: 'City Where They Live' });
+    await livingCityInput.fill('Par');
+    await page.getByTestId('pin-living-city-suggestions').getByRole('option', { name: /^Paris\b/ }).click();
+
+    const metCityInput = page.getByRole('combobox', { name: 'City Where We Met' });
+    await metCityInput.fill('Cann');
+    await page.getByTestId('pin-met-city-suggestions').getByRole('option', { name: /Cannigione — Sardinia/ }).click();
+
+    await page.getByRole('button', { name: 'Save #1' }).click();
+    await expect(page.getByTestId('hud-dates')).toHaveText('1');
+    const dismissInterstitial = page.getByRole('button', { name: 'Dismiss sponsored modal' });
+    if (await dismissInterstitial.isVisible()) {
+      await dismissInterstitial.click();
+    }
+
+    const dimensionSelect = page.getByTestId('map-city-dimension');
+    const pinLocator = mapRegion.locator('[data-pin-shape="teardrop"]').first();
+
+    // Under All Cities -> Hong Kong (22.3193, 114.1694)
+    await expect(pinLocator).toHaveAttribute('data-resolved-city', 'Hong Kong');
+    expect(Number(await pinLocator.getAttribute('data-lat'))).toBeCloseTo(22.3193, 3);
+    expect(Number(await pinLocator.getAttribute('data-lng'))).toBeCloseTo(114.1694, 3);
+
+    // Under Born in -> still Hong Kong (Main Roots capital fallback)
+    await dimensionSelect.selectOption('birthCity');
+    await expect(pinLocator).toHaveAttribute('data-resolved-city', 'Hong Kong');
+    expect(Number(await pinLocator.getAttribute('data-lat'))).toBeCloseTo(22.3193, 3);
+    expect(Number(await pinLocator.getAttribute('data-lng'))).toBeCloseTo(114.1694, 3);
+
+    // Under Lives in -> relocates to Paris (48.8566, 2.3522)
+    await dimensionSelect.selectOption('livingCity');
+    await expect(pinLocator).toHaveAttribute('data-resolved-city', 'Paris');
+    expect(Number(await pinLocator.getAttribute('data-lat'))).toBeCloseTo(48.8566, 3);
+    expect(Number(await pinLocator.getAttribute('data-lng'))).toBeCloseTo(2.3522, 3);
+
+    // Under Met in -> relocates to Cannigione (41.1086, 9.4397)
+    await dimensionSelect.selectOption('metCity');
+    await expect(pinLocator).toHaveAttribute('data-resolved-city', 'Cannigione');
+    expect(Number(await pinLocator.getAttribute('data-lat'))).toBeCloseTo(41.1086, 3);
+    expect(Number(await pinLocator.getAttribute('data-lng'))).toBeCloseTo(9.4397, 3);
+
+    // When live 3D Mapbox globe is active (default center 20,0), Hong Kong (22.3, 114.2) is on the
+    // back hemisphere (dot < 0) and must be occluded (opacity: 0, visibility: hidden) rather than flickering through
+    await page.getByTestId('map-city-filter-clear').click();
+    const hasMapboxCanvas = await page.getByTestId('mapbox-canvas').isVisible().catch(() => false);
+    if (hasMapboxCanvas) {
+      await expect(pinLocator).toHaveAttribute('data-globe-occluded', 'true');
+      await expect(pinLocator).toHaveCSS('opacity', '0');
+      await expect(pinLocator).toHaveCSS('visibility', 'hidden');
+    }
+  });
 });

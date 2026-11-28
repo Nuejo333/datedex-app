@@ -463,3 +463,59 @@ export function evaluateAutoPitchTransition(
   // Hysteresis band [13.5, 15]: hold current pitch to prevent oscillation
   return { targetPitch: null, nextState: state };
 }
+
+/**
+ * Minimum spherical dot product (`cos(θ)`) between a marker and the 3D globe camera center
+ * required to treat the marker as visible on the front hemisphere (`> 0.05` ≈ `< 87.1°` from center).
+ * Any marker on the back hemisphere (`<= 0`) or grazing the horizon limb (`<= 0.05`) is occluded.
+ */
+export const GLOBE_HORIZON_MIN_DOT = 0.05;
+
+/**
+ * Computes the unit-sphere dot product (`cos(θ)`) between two WGS84 coordinates.
+ * Returns `+1` for identical coordinates, `0` at 90° (horizon), and `-1` at the antipode (180°).
+ * @param {number} latA - First coordinate latitude in degrees.
+ * @param {number} lngA - First coordinate longitude in degrees.
+ * @param {number} latB - Second coordinate latitude in degrees.
+ * @param {number} lngB - Second coordinate longitude in degrees.
+ * @returns {number} Spherical dot product in `[-1, 1]`.
+ */
+export function computeSphericalDotProduct(
+  latA: number,
+  lngA: number,
+  latB: number,
+  lngB: number,
+): number {
+  const toRad = Math.PI / 180;
+  const phiA = latA * toRad;
+  const phiB = latB * toRad;
+  const deltaLambda = (lngA - lngB) * toRad;
+  return (
+    Math.sin(phiA) * Math.sin(phiB) +
+    Math.cos(phiA) * Math.cos(phiB) * Math.cos(deltaLambda)
+  );
+}
+
+/**
+ * Evaluates whether a WGS84 marker coordinate lies on the visible front hemisphere of the 3D globe
+ * relative to the active camera center. Always returns `true` for non-globe (e.g. Mercator) projections.
+ * @param {number} markerLat - Marker latitude in degrees.
+ * @param {number} markerLng - Marker longitude in degrees.
+ * @param {number} centerLat - Current map camera center latitude in degrees.
+ * @param {number} centerLng - Current map camera center longitude in degrees.
+ * @param {string | undefined} [projectionName] - Active Mapbox projection name (`'globe'` by default).
+ * @returns {boolean} `true` when the marker is on the visible front hemisphere.
+ */
+export function isCoordinateVisibleOnGlobe(
+  markerLat: number,
+  markerLng: number,
+  centerLat: number,
+  centerLng: number,
+  projectionName: string | undefined = 'globe',
+): boolean {
+  if (projectionName && projectionName !== 'globe') {
+    return true;
+  }
+  const dot = computeSphericalDotProduct(markerLat, markerLng, centerLat, centerLng);
+  return dot > GLOBE_HORIZON_MIN_DOT;
+}

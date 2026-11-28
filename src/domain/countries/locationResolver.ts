@@ -70,8 +70,8 @@ export function geocodeOfflineCity(
 
   const preferredOrder = preferredCountries.map((code) => code.trim().toUpperCase());
 
-  // Strip optional ", Country" suffix if user typed e.g. "Milan, Italy"
-  const primarySegment = normalized.split(',')[0]?.trim() ?? normalized;
+  // Strip optional ", Country" or " — Region" suffix if present (e.g. "Milan, Italy" or "Cannigione — Sardinia")
+  const primarySegment = normalized.split(/[,—]/)[0]?.trim() ?? normalized;
 
   const exactMatches = GLOBAL_CITIES.filter(
     (entry) => normalizeGeoText(entry.city) === primarySegment,

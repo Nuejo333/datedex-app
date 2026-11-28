@@ -27,6 +27,8 @@ interface MockMapInstance {
   layers: Map<string, unknown>;
   zoomValue: number;
   pitchValue: number;
+  centerValue: { lat: number; lng: number };
+  projectionValue: { name: string };
   on: ReturnType<typeof vi.fn>;
   off: ReturnType<typeof vi.fn>;
   emit: (event: string, payload?: unknown) => void;
@@ -40,6 +42,7 @@ interface MockMapInstance {
   getZoom: ReturnType<typeof vi.fn>;
   getPitch: ReturnType<typeof vi.fn>;
   getCenter: ReturnType<typeof vi.fn>;
+  getProjection: ReturnType<typeof vi.fn>;
   easeTo: ReturnType<typeof vi.fn>;
   flyTo: ReturnType<typeof vi.fn>;
   zoomIn: ReturnType<typeof vi.fn>;
@@ -50,6 +53,7 @@ interface MockMapInstance {
 interface MockMarkerInstance {
   element: HTMLElement;
   anchor: string | undefined;
+  occludedOpacity: number | undefined;
   lngLat: [number, number] | null;
   setLngLat: ReturnType<typeof vi.fn>;
   addTo: ReturnType<typeof vi.fn>;
@@ -69,11 +73,20 @@ vi.mock('mapbox-gl', () => {
     layers = new Map<string, unknown>();
     zoomValue: number;
     pitchValue: number;
+    centerValue: { lat: number; lng: number };
+    projectionValue: { name: string };
 
     constructor(options: Record<string, unknown>) {
       this.options = options;
       this.zoomValue = typeof options.zoom === 'number' ? options.zoom : 1.8;
       this.pitchValue = typeof options.pitch === 'number' ? options.pitch : 0;
+      const centerOpt = options.center as [number, number] | undefined;
+      this.centerValue = centerOpt
+        ? { lng: centerOpt[0], lat: centerOpt[1] }
+        : { lat: 48.8566, lng: 2.3522 };
+      this.projectionValue = {
+        name: typeof options.projection === 'string' ? options.projection : 'globe',
+      };
       mapMockState.createdMaps.push(this as unknown as MockMapInstance);
     }
 
@@ -125,7 +138,8 @@ vi.mock('mapbox-gl', () => {
     setLights = vi.fn();
     getZoom = vi.fn(() => this.zoomValue);
     getPitch = vi.fn(() => this.pitchValue);
-    getCenter = vi.fn(() => ({ lat: 48.8566, lng: 2.3522 }));
+    getCenter = vi.fn(() => this.centerValue);
+    getProjection = vi.fn(() => this.projectionValue);
 
     easeTo = vi.fn((opts: { pitch?: number }) => {
       if (typeof opts.pitch === 'number') {
@@ -148,11 +162,13 @@ vi.mock('mapbox-gl', () => {
   class MockMarker {
     element: HTMLElement;
     anchor: string | undefined;
+    occludedOpacity: number | undefined;
     lngLat: [number, number] | null = null;
 
-    constructor(options?: { element?: HTMLElement; anchor?: string }) {
+    constructor(options?: { element?: HTMLElement; anchor?: string; occludedOpacity?: number }) {
       this.element = options?.element ?? document.createElement('div');
       this.anchor = options?.anchor;
+      this.occludedOpacity = options?.occludedOpacity;
       mapMockState.createdMarkers.push(this as unknown as MockMarkerInstance);
     }
 
@@ -595,8 +611,9 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
     expect(clusterBtn).toHaveTextContent('🇫🇷');
     expect(clusterBtn).toHaveTextContent('3');
 
-    const expectedCenterLng = (9.19 + 12.4964 + 2.3522) / 3;
-    const expectedCenterLat = (45.4642 + 41.9028 + 48.8566) / 3;
+    // Milan (45.4642, 9.19), Rome (41.9028, 12.4964), and Elena's birthCity Lyon (45.764, 4.8357)
+    const expectedCenterLng = (9.19 + 12.4964 + 4.8357) / 3;
+    const expectedCenterLat = (45.4642 + 41.9028 + 45.764) / 3;
 
     // Clicking the cluster flies toward the cluster center at an expansion zoom
     fireEvent.click(clusterBtn);
@@ -646,6 +663,8 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
     expect(map.off).toHaveBeenCalledWith('style.load', expect.any(Function));
     expect(map.off).toHaveBeenCalledWith('pitchstart', expect.any(Function));
     expect(map.off).toHaveBeenCalledWith('zoom', expect.any(Function));
+    expect(map.off).toHaveBeenCalledWith('move', expect.any(Function));
+    expect(map.off).toHaveBeenCalledWith('render', expect.any(Function));
     expect(map.off).toHaveBeenCalledWith('moveend', expect.any(Function));
     expect(map.remove).toHaveBeenCalledTimes(1);
 
@@ -962,5 +981,168 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
     expect(screen.getByTestId(`map-pin-${dualPin.id}`)).toBeInTheDocument();
     expect(screen.getByTestId(`map-pin-${dualPin.id}::secondary::ES`)).toBeInTheDocument();
     expect(screen.queryByTestId(`map-pin-${singlePin.id}`)).not.toBeInTheDocument();
+  });
+
+  it('moves pin coordinates dynamically to Hong Kong (All/Born in), Paris (Lives in), and Cannigione (Met in)', () => {
+    const hkPin: DecryptedPin = {
+      ...SAMPLE_PINS[0]!,
+      id: '44444444-4444-4444-8444-444444444444',
+      name: 'Mei Lin',
+      nationalityCode: 'HK',
+      nationalities: ['HK'],
+      city: 'Hong Kong',
+      birthCity: '',
+      livingCity: 'Paris',
+      metCity: 'Cannigione',
+      latitude: 22.3193,
+      longitude: 114.1694,
+    };
+
+    const hkMarker: MapMarker = {
+      id: hkPin.id,
+      pinId: hkPin.id,
+      nationalityRole: 'primary',
+      nationalities: hkPin.nationalities,
+      label: hkPin.name,
+      city: hkPin.city,
+      birthCity: hkPin.birthCity,
+      livingCity: hkPin.livingCity,
+      metCity: hkPin.metCity,
+      nationalityCode: hkPin.nationalityCode,
+      latitude: hkPin.latitude,
+      longitude: hkPin.longitude,
+      rating: hkPin.rating,
+      isVaultLocked: false,
+    };
+
+    render(
+      <DatedexMap
+        markers={[hkMarker]}
+        pins={[hkPin]}
+        discreetMode={false}
+        viewport={{ latitude: 35, longitude: 60, zoom: 7 }}
+        onViewportChange={vi.fn()}
+        onSelectMarker={vi.fn()}
+        onMapClick={vi.fn()}
+      />,
+    );
+
+    const dimensionSelect = screen.getByTestId('map-city-dimension');
+
+    // All Cities -> Hong Kong (22.3193, 114.1694)
+    let pinEl = screen.getByTestId(`map-pin-${hkPin.id}`);
+    expect(pinEl).toHaveAttribute('data-resolved-city', 'Hong Kong');
+    expect(Number(pinEl.dataset.lat)).toBeCloseTo(22.3193, 4);
+    expect(Number(pinEl.dataset.lng)).toBeCloseTo(114.1694, 4);
+
+    // Born in -> still Hong Kong (Main Roots capital fallback when birthCity is empty)
+    fireEvent.change(dimensionSelect, { target: { value: 'birthCity' } });
+    pinEl = screen.getByTestId(`map-pin-${hkPin.id}`);
+    expect(pinEl).toHaveAttribute('data-resolved-city', 'Hong Kong');
+    expect(Number(pinEl.dataset.lat)).toBeCloseTo(22.3193, 4);
+    expect(Number(pinEl.dataset.lng)).toBeCloseTo(114.1694, 4);
+
+    // Lives in -> moves to Paris (48.8566, 2.3522)
+    fireEvent.change(dimensionSelect, { target: { value: 'livingCity' } });
+    pinEl = screen.getByTestId(`map-pin-${hkPin.id}`);
+    expect(pinEl).toHaveAttribute('data-resolved-city', 'Paris');
+    expect(Number(pinEl.dataset.lat)).toBeCloseTo(48.8566, 4);
+    expect(Number(pinEl.dataset.lng)).toBeCloseTo(2.3522, 4);
+
+    // Met in -> moves to Cannigione (41.1086, 9.4397)
+    fireEvent.change(dimensionSelect, { target: { value: 'metCity' } });
+    pinEl = screen.getByTestId(`map-pin-${hkPin.id}`);
+    expect(pinEl).toHaveAttribute('data-resolved-city', 'Cannigione');
+    expect(Number(pinEl.dataset.lat)).toBeCloseTo(41.1086, 4);
+    expect(Number(pinEl.dataset.lng)).toBeCloseTo(9.4397, 4);
+  });
+
+  it('occludes back-hemisphere pins (e.g. Argentina) on the 3D globe and keeps markers stable during globe pans', () => {
+    const parisPin: DecryptedPin = {
+      ...SAMPLE_PINS[0]!,
+      id: '55555555-5555-4555-8555-555555555555',
+      name: 'Camille Laurent',
+      nationalityCode: 'FR',
+      nationalities: ['FR'],
+      city: 'Paris',
+      birthCity: 'Paris',
+      latitude: 48.8566,
+      longitude: 2.3522,
+    };
+    const argentinaPin: DecryptedPin = {
+      ...SAMPLE_PINS[1]!,
+      id: '66666666-6666-4666-8666-666666666666',
+      name: 'Valentina Gomez',
+      nationalityCode: 'AR',
+      nationalities: ['AR'],
+      city: 'Buenos Aires',
+      birthCity: 'Buenos Aires',
+      latitude: -34.6037,
+      longitude: -58.3816,
+    };
+
+    const globeMarkers: MapMarker[] = [parisPin, argentinaPin].map((p) => ({
+      id: p.id,
+      pinId: p.id,
+      nationalityRole: 'primary',
+      nationalities: p.nationalities,
+      label: p.name,
+      city: p.city,
+      birthCity: p.birthCity,
+      nationalityCode: p.nationalityCode,
+      latitude: p.latitude,
+      longitude: p.longitude,
+      rating: p.rating,
+      isVaultLocked: false,
+    }));
+
+    // Globe centered on Europe (Paris): Paris is front-hemisphere, Buenos Aires is back-hemisphere
+    render(
+      <DatedexMap
+        markers={globeMarkers}
+        pins={[parisPin, argentinaPin]}
+        discreetMode={false}
+        viewport={{ latitude: 48.8566, longitude: 2.3522, zoom: 1.8 }}
+        onViewportChange={vi.fn()}
+        onSelectMarker={vi.fn()}
+        onMapClick={vi.fn()}
+      />,
+    );
+
+    const map = latestMap();
+    expect(mapMockState.createdMarkers.every((m) => m.occludedOpacity === 0)).toBe(true);
+
+    const parisEl = screen.getByTestId(`map-pin-${parisPin.id}`);
+    const argentinaEl = screen.getByTestId(`map-pin-${argentinaPin.id}`);
+
+    expect(parisEl).toHaveAttribute('data-globe-occluded', 'false');
+    expect(parisEl.style.visibility).toBe('visible');
+    expect(parisEl.style.opacity).toBe('1');
+
+    expect(argentinaEl).toHaveAttribute('data-globe-occluded', 'true');
+    expect(argentinaEl.style.visibility).toBe('hidden');
+    expect(argentinaEl.style.opacity).toBe('0');
+    expect(argentinaEl.style.pointerEvents).toBe('none');
+
+    const initialMarkerCount = mapMockState.createdMarkers.length;
+
+    // Rotate globe slowly toward South America at constant zoom: no marker unmount/remount flicker,
+    // Argentina smoothly becomes visible and Paris becomes occluded on the far hemisphere
+    act(() => {
+      map.centerValue = { lat: -34.6037, lng: -58.3816 };
+      map.emit('move');
+      map.emit('render');
+      map.emit('moveend');
+    });
+
+    expect(mapMockState.createdMarkers).toHaveLength(initialMarkerCount);
+    expect(argentinaEl).toHaveAttribute('data-globe-occluded', 'false');
+    expect(argentinaEl.style.visibility).toBe('visible');
+    expect(argentinaEl.style.opacity).toBe('1');
+
+    expect(parisEl).toHaveAttribute('data-globe-occluded', 'true');
+    expect(parisEl.style.visibility).toBe('hidden');
+    expect(parisEl.style.opacity).toBe('0');
+    expect(parisEl.style.pointerEvents).toBe('none');
   });
 });

@@ -20,6 +20,7 @@ import {
 import {
   expandMarkersForNationalityScope,
   getMarkerPinId,
+  resolveMarkersForCityDimension,
 } from '../../../domain/map/nationalityScope';
 import type { MapMarker, MapNationalityScope, MapProviderProps } from '../../../domain/map/types';
 import type { DecryptedPin } from '../../../domain/models/pin';
@@ -33,6 +34,7 @@ import {
   MONOCHROME_BASE_STYLE,
   applyMonochromeStyle,
   evaluateAutoPitchTransition,
+  isCoordinateVisibleOnGlobe,
   type AutoPitchState,
 } from '../utils/monochromeStyle';
 import { MapFloatingControls } from './MapFloatingControls';
@@ -96,6 +98,10 @@ export interface GroupedMapClusterItem {
 export type MapRenderItem = SingleMapClusterItem | GroupedMapClusterItem;
 
 interface MountedMarkerHandle {
+  key: string;
+  signature: string;
+  latitude: number;
+  longitude: number;
   marker: mapboxgl.Marker;
   element: HTMLElement;
   onClick: () => void;
@@ -107,6 +113,33 @@ const CLUSTER_EXPANSION_MAX_ZOOM = 16;
 const SPIDERFY_CO_LOCATED_THRESHOLD_DEG = 0.0008;
 const SPIDERFY_LINES_SOURCE_ID = 'datedex-spiderfy-lines';
 const SPIDERFY_LINES_LAYER_ID = 'datedex-spiderfy-lines-layer';
+
+function shouldUpdateClusterZoom(prevZoom: number, nextZoom: number): boolean {
+  if ((prevZoom < 4) !== (nextZoom < 4)) return true;
+  if ((prevZoom < CLUSTER_DISABLE_ZOOM) !== (nextZoom < CLUSTER_DISABLE_ZOOM)) return true;
+  return Math.floor(prevZoom * 2) !== Math.floor(nextZoom * 2);
+}
+
+function applyElementGlobeVisibility(
+  element: HTMLElement,
+  markerLat: number,
+  markerLng: number,
+  centerLat: number,
+  centerLng: number,
+  projectionName: string | undefined,
+): void {
+  const visible = isCoordinateVisibleOnGlobe(
+    markerLat,
+    markerLng,
+    centerLat,
+    centerLng,
+    projectionName,
+  );
+  element.dataset.globeOccluded = visible ? 'false' : 'true';
+  element.style.visibility = visible ? 'visible' : 'hidden';
+  element.style.opacity = visible ? '1' : '0';
+  element.style.pointerEvents = visible ? '' : 'none';
+}
 
 /**
  * Extracts 1- or 2-letter uppercase initials from a person's name:
@@ -341,9 +374,10 @@ export function clusterMapMarkers(markers: MapMarker[], zoom: number): MapRender
 
     const avgLat = bucket.sumLat / bucket.markers.length;
     const avgLng = bucket.sumLng / bucket.markers.length;
+    const sortedMemberIds = [...bucket.markers].map((m) => m.id).sort();
     return {
       type: 'cluster',
-      id: `cluster-${bucket.markers.map((m) => m.id).join('-')}`,
+      id: `cluster-${sortedMemberIds.join('|')}`,
       markers: bucket.markers,
       latitude: avgLat,
       longitude: avgLng,
@@ -399,12 +433,19 @@ function buildPinMarkerElement(
   display: DisplayPin,
   discreetMode: boolean,
   isSelected: boolean,
+  latitude: number,
+  longitude: number,
   isSpiderfied: boolean = false,
   secondaryAriaFormatter?: (label: string) => string,
 ): HTMLButtonElement {
   const initials = discreetMode ? '' : extractPinInitials(display.displayName);
   const isSecondary = marker.nationalityRole === 'secondary';
-  const baseAriaLabel = discreetMode ? `${marker.city}` : `${initials} — ${display.displayCity}`;
+  const resolvedDisplayCity = display.isMasked
+    ? display.displayCity
+    : marker.city || display.displayCity;
+  const baseAriaLabel = discreetMode
+    ? `${marker.city}`
+    : `${initials} — ${resolvedDisplayCity}`;
 
   const button = document.createElement('button');
   button.type = 'button';
@@ -414,6 +455,9 @@ function buildPinMarkerElement(
   button.dataset.pinShape = 'teardrop';
   button.dataset.masked = String(display.isMasked);
   button.dataset.spiderfied = String(isSpiderfied);
+  button.dataset.lat = String(latitude);
+  button.dataset.lng = String(longitude);
+  button.dataset.resolvedCity = marker.city;
   button.setAttribute(
     'aria-label',
     isSecondary && secondaryAriaFormatter ? secondaryAriaFormatter(baseAriaLabel) : baseAriaLabel,
@@ -486,6 +530,8 @@ function buildClusterMarkerElement(
   button.type = 'button';
   button.dataset.testid = `map-cluster-${cluster.markers.length}`;
   button.dataset.pinShape = 'cluster-teardrop';
+  button.dataset.lat = String(cluster.latitude);
+  button.dataset.lng = String(cluster.longitude);
   button.setAttribute('aria-label', ariaLabel);
   button.className = [
     'group relative inline-flex cursor-pointer flex-col items-center',
@@ -578,7 +624,7 @@ export function DatedexMap({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
-  const mountedMarkersRef = useRef<MountedMarkerHandle[]>([]);
+  const mountedMarkersRef = useRef<Map<string, MountedMarkerHandle>>(new Map());
 
   const autoPitchStateRef = useRef<AutoPitchState>({ manualOverride: false, regime: 'flat' });
   const isAutoEasingPitchRef = useRef(false);
@@ -600,7 +646,7 @@ export function DatedexMap({
 
   const initialViewportRef = useRef(viewport);
   const lastHandledSelectedPinIdRef = useRef<string | null>(selectedPinId);
-  const scopedMarkersRef = useRef<MapMarker[]>([]);
+  const resolvedMarkersRef = useRef<MapMarker[]>([]);
 
   const pinLookup = useMemo(() => {
     const map = new Map<string, DecryptedPin>();
@@ -613,11 +659,28 @@ export function DatedexMap({
   }, [pins]);
 
   const clearMountedMarkers = useCallback((): void => {
-    for (const handle of mountedMarkersRef.current) {
+    for (const handle of mountedMarkersRef.current.values()) {
       handle.element.removeEventListener('click', handle.onClick);
       handle.marker.remove();
     }
-    mountedMarkersRef.current = [];
+    mountedMarkersRef.current.clear();
+  }, []);
+
+  const syncAllMarkersGlobeOcclusion = useCallback((map: mapboxgl.Map): void => {
+    const center = map.getCenter();
+    const projectionName =
+      typeof map.getProjection === 'function' ? map.getProjection()?.name : 'globe';
+
+    for (const handle of mountedMarkersRef.current.values()) {
+      applyElementGlobeVisibility(
+        handle.element,
+        handle.latitude,
+        handle.longitude,
+        center.lat,
+        center.lng,
+        projectionName,
+      );
+    }
   }, []);
 
   // Initialize Mapbox GL JS v3+ globe instance and wire lifecycle listeners + unmount cleanup
@@ -689,15 +752,29 @@ export function DatedexMap({
         map.easeTo({ pitch: decision.targetPitch, duration: 650 });
       }
 
-      // Sync zoom state on bucket transitions to update clustering without excessive renders
-      setLiveZoom((prev) => (Math.floor(prev) !== Math.floor(currentZoom) ? currentZoom : prev));
+      // Sync zoom state only across quantized cluster buckets so slow globe pans never churn markers
+      setLiveZoom((prev) =>
+        shouldUpdateClusterZoom(prev, currentZoom) ? Number(currentZoom.toFixed(2)) : prev,
+      );
+      syncAllMarkersGlobeOcclusion(map);
+    };
+
+    const handleGlobeMove = (): void => {
+      syncAllMarkersGlobeOcclusion(map);
+    };
+
+    const handleGlobeRender = (): void => {
+      syncAllMarkersGlobeOcclusion(map);
     };
 
     const handleMoveEnd = (): void => {
       isAutoEasingPitchRef.current = false;
       const center = map.getCenter();
       const zoom = map.getZoom();
-      setLiveZoom(zoom);
+      setLiveZoom((prev) =>
+        shouldUpdateClusterZoom(prev, zoom) ? Number(zoom.toFixed(2)) : prev,
+      );
+      syncAllMarkersGlobeOcclusion(map);
       onViewportChangeRef.current({
         latitude: Number(center.lat.toFixed(5)),
         longitude: Number(center.lng.toFixed(5)),
@@ -708,6 +785,8 @@ export function DatedexMap({
     map.on('style.load', handleStyleLoad);
     map.on('pitchstart', handlePitchStart);
     map.on('zoom', handleZoom);
+    map.on('move', handleGlobeMove);
+    map.on('render', handleGlobeRender);
     map.on('moveend', handleMoveEnd);
 
     // Keep Mapbox GL canvas matched to container size when top banners dismiss or viewport resizes
@@ -727,18 +806,19 @@ export function DatedexMap({
       map.off('style.load', handleStyleLoad);
       map.off('pitchstart', handlePitchStart);
       map.off('zoom', handleZoom);
+      map.off('move', handleGlobeMove);
+      map.off('render', handleGlobeRender);
       map.off('moveend', handleMoveEnd);
       map.remove();
       mapRef.current = null;
     };
-  }, [hasMapboxToken, resolvedToken, clearMountedMarkers]);
+  }, [hasMapboxToken, resolvedToken, clearMountedMarkers, syncAllMarkersGlobeOcclusion]);
 
   // Enrich lightweight markers with decrypted pin city/nationality metadata and expand 2nd-nationality pins when active
   const scopedMarkers = useMemo<MapMarker[]>(
     () => expandMarkersForNationalityScope(markers, pinLookup, activeNationalityScope),
     [markers, pinLookup, activeNationalityScope],
   );
-  scopedMarkersRef.current = scopedMarkers;
 
   const cityFilterOptions = useMemo(
     () => getCityOptionsForDimension(scopedMarkers, activeCityFilter.dimension),
@@ -759,9 +839,16 @@ export function DatedexMap({
     [scopedMarkers, activeCityFilter],
   );
 
+  // Resolve coordinates to the active city filter dimension (Lives in -> livingCity, Met in -> metCity, etc.)
+  const resolvedMarkers = useMemo(
+    () => resolveMarkersForCityDimension(filteredMarkers, activeCityFilter.dimension),
+    [filteredMarkers, activeCityFilter.dimension],
+  );
+  resolvedMarkersRef.current = resolvedMarkers;
+
   const previewMarker = useMemo(
-    () => (previewMarkerId ? filteredMarkers.find((m) => m.id === previewMarkerId) ?? null : null),
-    [previewMarkerId, filteredMarkers],
+    () => (previewMarkerId ? resolvedMarkers.find((m) => m.id === previewMarkerId) ?? null : null),
+    [previewMarkerId, resolvedMarkers],
   );
 
   // Automatically dismiss preview card if the previewed pin is filtered out or deleted
@@ -775,22 +862,78 @@ export function DatedexMap({
     activeCityFilter.dimension !== 'all' || activeCityFilter.city.trim().length > 0;
 
   const renderItems = useMemo(
-    () => clusterMapMarkers(filteredMarkers, liveZoom),
-    [filteredMarkers, liveZoom],
+    () => clusterMapMarkers(resolvedMarkers, liveZoom),
+    [resolvedMarkers, liveZoom],
   );
 
-  // Synchronize pin & cluster markers with Vault/Discreet masking
+  // Reconcile pin & cluster markers by stable key to prevent mount/unmount flicker during globe pans
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    clearMountedMarkers();
+    const center = map.getCenter();
+    const projectionName =
+      typeof map.getProjection === 'function' ? map.getProjection()?.name : 'globe';
+
+    const desiredKeys = new Set<string>();
+    const existingHandles = mountedMarkersRef.current;
+
+    for (const item of renderItems) {
+      desiredKeys.add(item.id);
+    }
+
+    // Remove markers that are no longer part of the current render set
+    for (const [key, handle] of existingHandles.entries()) {
+      if (!desiredKeys.has(key)) {
+        handle.element.removeEventListener('click', handle.onClick);
+        handle.marker.remove();
+        existingHandles.delete(key);
+      }
+    }
 
     for (const item of renderItems) {
       if (item.type === 'cluster') {
+        const flagsKey = item.markers.map((m) => m.nationalityCode).join(',');
+        const signature = `cluster|${item.markers.length}|${flagsKey}`;
+        const existing = existingHandles.get(item.id);
+
+        if (existing && existing.signature === signature) {
+          if (existing.latitude !== item.latitude || existing.longitude !== item.longitude) {
+            existing.latitude = item.latitude;
+            existing.longitude = item.longitude;
+            existing.element.dataset.lat = String(item.latitude);
+            existing.element.dataset.lng = String(item.longitude);
+            existing.marker.setLngLat([item.longitude, item.latitude]);
+          }
+          applyElementGlobeVisibility(
+            existing.element,
+            existing.latitude,
+            existing.longitude,
+            center.lat,
+            center.lng,
+            projectionName,
+          );
+          continue;
+        }
+
+        if (existing) {
+          existing.element.removeEventListener('click', existing.onClick);
+          existing.marker.remove();
+          existingHandles.delete(item.id);
+        }
+
         const element = buildClusterMarkerElement(
           item,
           translateRef.current('map.clusterAria', { count: item.markers.length }),
+        );
+        // Apply front-hemisphere occlusion before attaching so back-side clusters never flash
+        applyElementGlobeVisibility(
+          element,
+          item.latitude,
+          item.longitude,
+          center.lat,
+          center.lng,
+          projectionName,
         );
         const onClick = (): void => {
           setPreviewMarkerId(null);
@@ -803,22 +946,84 @@ export function DatedexMap({
           });
         };
         element.addEventListener('click', onClick);
-        const mapboxMarker = new mapboxgl.Marker({ element, anchor: 'bottom' })
+        const mapboxMarker = new mapboxgl.Marker({
+          element,
+          anchor: 'bottom',
+          occludedOpacity: 0,
+        })
           .setLngLat([item.longitude, item.latitude])
           .addTo(map);
-        mountedMarkersRef.current.push({ marker: mapboxMarker, element, onClick });
+        existingHandles.set(item.id, {
+          key: item.id,
+          signature,
+          latitude: item.latitude,
+          longitude: item.longitude,
+          marker: mapboxMarker,
+          element,
+          onClick,
+        });
       } else {
         const ownerPinId = getMarkerPinId(item.marker);
         const display = resolveMaskedMapPin(item.marker, pinLookup, discreetMode);
         const isMarkerSelected =
           item.marker.id === previewMarkerId || ownerPinId === selectedPinId;
+        const signature = [
+          'pin',
+          item.marker.nationalityCode,
+          item.marker.nationalityRole ?? 'primary',
+          item.marker.city,
+          display.displayName,
+          display.displayCity,
+          String(display.isMasked),
+          String(discreetMode),
+          String(isMarkerSelected),
+          String(Boolean(item.isSpiderfied)),
+        ].join('|');
+
+        const existing = existingHandles.get(item.id);
+        if (existing && existing.signature === signature) {
+          if (existing.latitude !== item.latitude || existing.longitude !== item.longitude) {
+            existing.latitude = item.latitude;
+            existing.longitude = item.longitude;
+            existing.element.dataset.lat = String(item.latitude);
+            existing.element.dataset.lng = String(item.longitude);
+            existing.marker.setLngLat([item.longitude, item.latitude]);
+          }
+          applyElementGlobeVisibility(
+            existing.element,
+            existing.latitude,
+            existing.longitude,
+            center.lat,
+            center.lng,
+            projectionName,
+          );
+          continue;
+        }
+
+        if (existing) {
+          existing.element.removeEventListener('click', existing.onClick);
+          existing.marker.remove();
+          existingHandles.delete(item.id);
+        }
+
         const element = buildPinMarkerElement(
           item.marker,
           display,
           discreetMode,
           isMarkerSelected,
+          item.latitude,
+          item.longitude,
           Boolean(item.isSpiderfied),
           (label) => translateRef.current('map.secondaryPinAria', { label }),
+        );
+        // Apply front-hemisphere occlusion before attaching so back-side pins never flash
+        applyElementGlobeVisibility(
+          element,
+          item.latitude,
+          item.longitude,
+          center.lat,
+          center.lng,
+          projectionName,
         );
         const onClick = (): void => {
           lastHandledSelectedPinIdRef.current = ownerPinId;
@@ -832,10 +1037,22 @@ export function DatedexMap({
           onSelectMarkerRef.current(ownerPinId);
         };
         element.addEventListener('click', onClick);
-        const mapboxMarker = new mapboxgl.Marker({ element, anchor: 'bottom' })
+        const mapboxMarker = new mapboxgl.Marker({
+          element,
+          anchor: 'bottom',
+          occludedOpacity: 0,
+        })
           .setLngLat([item.longitude, item.latitude])
           .addTo(map);
-        mountedMarkersRef.current.push({ marker: mapboxMarker, element, onClick });
+        existingHandles.set(item.id, {
+          key: item.id,
+          signature,
+          latitude: item.latitude,
+          longitude: item.longitude,
+          marker: mapboxMarker,
+          element,
+          onClick,
+        });
       }
     }
 
@@ -902,17 +1119,12 @@ export function DatedexMap({
     } catch {
       // Ignore if map style is mid-reload
     }
-
-    return () => {
-      clearMountedMarkers();
-    };
   }, [
     renderItems,
     pinLookup,
     discreetMode,
     selectedPinId,
     previewMarkerId,
-    clearMountedMarkers,
     hasMapboxToken,
   ]);
 
@@ -925,7 +1137,7 @@ export function DatedexMap({
     }
     if (!map || selectedPinId === lastHandledSelectedPinIdRef.current) return;
     lastHandledSelectedPinIdRef.current = selectedPinId;
-    const found = scopedMarkersRef.current.find((m) => getMarkerPinId(m) === selectedPinId);
+    const found = resolvedMarkersRef.current.find((m) => getMarkerPinId(m) === selectedPinId);
     if (!found) return;
     map.flyTo({
       center: [found.longitude, found.latitude],
@@ -1084,6 +1296,8 @@ export function DatedexMap({
                   type="button"
                   data-testid={`fallback-cluster-${item.markers.length}`}
                   data-pin-shape="cluster-teardrop"
+                  data-lat={String(item.latitude)}
+                  data-lng={String(item.longitude)}
                   aria-label={t('map.clusterAria', { count: item.markers.length })}
                   onClick={() => {
                     const nextZoom = computeClusterExpansionZoom(item, liveZoom);
@@ -1129,9 +1343,12 @@ export function DatedexMap({
             const spiderOffset = item.isSpiderfied ? item.spiderfyOffsetPx : undefined;
             const anchorLeft = projectLngToPercent(item.originLongitude ?? item.longitude);
             const anchorTop = projectLatToPercent(item.originLatitude ?? item.latitude);
+            const resolvedDisplayCity = display.isMasked
+              ? display.displayCity
+              : marker.city || display.displayCity;
             const baseAriaLabel = discreetMode
               ? `${marker.city}`
-              : `${initials} — ${display.displayCity}`;
+              : `${initials} — ${resolvedDisplayCity}`;
             return (
               <button
                 key={marker.id}
@@ -1141,6 +1358,9 @@ export function DatedexMap({
                 data-nationality-role={isSecondary ? 'secondary' : 'primary'}
                 data-pin-shape="teardrop"
                 data-spiderfied={String(Boolean(item.isSpiderfied))}
+                data-lat={String(item.latitude)}
+                data-lng={String(item.longitude)}
+                data-resolved-city={marker.city}
                 aria-label={
                   isSecondary
                     ? t('map.secondaryPinAria', { label: baseAriaLabel })

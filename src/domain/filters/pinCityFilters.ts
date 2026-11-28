@@ -63,6 +63,10 @@ export interface PinCityFacets {
   metCities: string[];
 }
 
+function getEffectiveBirthCity(item: PinCityFields): string {
+  return (item.birthCity ?? '').trim() || (item.city ?? '').trim();
+}
+
 function matchesCityValue(
   candidate: string | undefined,
   query: string | undefined,
@@ -101,8 +105,9 @@ export function matchesPinCityFilter(
   criteria: PinCityFilterCriteria,
 ): boolean {
   const mode = criteria.matchMode ?? 'contains';
+  const effectiveBirthCity = getEffectiveBirthCity(item);
   const matchesDimensions =
-    matchesCityValue(item.birthCity, criteria.birthCity, mode) &&
+    matchesCityValue(effectiveBirthCity, criteria.birthCity, mode) &&
     matchesCityValue(item.livingCity, criteria.livingCity, mode) &&
     matchesCityValue(item.metCity, criteria.metCity, mode);
 
@@ -112,7 +117,7 @@ export function matchesPinCityFilter(
   if (!anyQuery) return true;
 
   return (
-    matchesCityValue(item.birthCity, criteria.anyCity, mode) ||
+    matchesCityValue(effectiveBirthCity, criteria.anyCity, mode) ||
     matchesCityValue(item.livingCity, criteria.anyCity, mode) ||
     matchesCityValue(item.metCity, criteria.anyCity, mode)
   );
@@ -151,6 +156,9 @@ export function filterByActiveCityFilter<T extends PinCityFields>(
   if (!trimmedCity) {
     const dimension = active.dimension;
     if (dimension === 'all') return [...items];
+    if (dimension === 'birthCity') {
+      return items.filter((item) => normalizeGeoText(getEffectiveBirthCity(item)).length > 0);
+    }
     return items.filter((item) => normalizeGeoText(item[dimension] ?? '').length > 0);
   }
   return filterPinsByCity(items, toCityFilterCriteria(active));
@@ -171,7 +179,7 @@ export function extractPinCityFacets<T extends PinCityFields>(
   const metMap = new Map<string, string>();
 
   for (const item of items) {
-    const birth = (item.birthCity ?? '').trim();
+    const birth = getEffectiveBirthCity(item);
     if (birth) birthMap.set(normalizeGeoText(birth), birth);
 
     const living = (item.livingCity ?? '').trim();

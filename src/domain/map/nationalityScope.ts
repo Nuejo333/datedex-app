@@ -4,7 +4,12 @@
  * `MapNationalityScope` (`'main'` vs `'main_and_second'`) while enriching city
  * and nationality metadata from full `DecryptedPin` records.
  */
-import { resolveSecondaryNationalityLocation } from '../countries/locationResolver';
+import {
+  geocodeOfflineCity,
+  resolvePinLocation,
+  resolveSecondaryNationalityLocation,
+} from '../countries/locationResolver';
+import type { CityFilterDimension } from '../filters/pinCityFilters';
 import type { DecryptedPin } from '../models/pin';
 import type { MapMarker, MapNationalityScope } from './types';
 
@@ -80,4 +85,100 @@ export function expandMarkersForNationalityScope(
   }
 
   return expanded;
+}
+
+/**
+ * Resolves a single `MapMarker`'s plotted WGS84 coordinates and display city label for
+ * the active Map city filter dimension:
+ * - `'livingCity'` (`Lives in`): geocodes `marker.livingCity` (falling back to `marker.latitude/longitude`
+ *   only when `livingCity` has no known coordinates).
+ * - `'metCity'` (`Met in`): geocodes `marker.metCity` (falling back to `marker.latitude/longitude`
+ *   only when `metCity` has no known coordinates).
+ * - `'birthCity'` (`Born in`) or `'all'` (`All Cities`):
+ *   - Secondary (`2nd Roots`) pins retain their `2nd Roots` capital coordinates.
+ *   - Primary pins follow the standard `birthCity` -> `Main Roots` capital hierarchy.
+ * @param {MapMarker} marker - Enriched primary or secondary map marker.
+ * @param {CityFilterDimension} dimension - Active Map city filter dimension.
+ * @returns {MapMarker} Marker with dimension-resolved WGS84 coordinates and city label.
+ */
+export function resolveMarkerForCityDimension(
+  marker: MapMarker,
+  dimension: CityFilterDimension,
+): MapMarker {
+  const roots =
+    marker.nationalities && marker.nationalities.length > 0
+      ? marker.nationalities
+      : [marker.nationalityCode];
+
+  if (dimension === 'livingCity') {
+    const livingCity = (marker.livingCity ?? '').trim();
+    if (livingCity) {
+      const geocoded = geocodeOfflineCity(livingCity, roots);
+      if (geocoded) {
+        return {
+          ...marker,
+          city: geocoded.city,
+          latitude: geocoded.latitude,
+          longitude: geocoded.longitude,
+        };
+      }
+      return { ...marker, city: livingCity };
+    }
+    return marker;
+  }
+
+  if (dimension === 'metCity') {
+    const metCity = (marker.metCity ?? '').trim();
+    if (metCity) {
+      const geocoded = geocodeOfflineCity(metCity, roots);
+      if (geocoded) {
+        return {
+          ...marker,
+          city: geocoded.city,
+          latitude: geocoded.latitude,
+          longitude: geocoded.longitude,
+        };
+      }
+      return { ...marker, city: metCity };
+    }
+    return marker;
+  }
+
+  // 'all' or 'birthCity': preserve 2nd Roots capital coordinates on secondary pins
+  if (marker.nationalityRole === 'secondary') {
+    return marker;
+  }
+
+  // Primary pin hierarchy: geocodable birthCity -> Main Roots capital -> saved fallback coordinates
+  const birthCity = (marker.birthCity ?? '').trim();
+  const resolved = resolvePinLocation({
+    birthCity,
+    nationalities: roots,
+    fallbackCoordinate: {
+      latitude: marker.latitude,
+      longitude: marker.longitude,
+    },
+  });
+
+  return {
+    ...marker,
+    city: resolved.city,
+    latitude: resolved.latitude,
+    longitude: resolved.longitude,
+  };
+}
+
+/**
+ * Resolves coordinates for every marker in a filtered map collection according to the
+ * active Map city filter dimension so pins, clusters, and spiderfied rings anchor on the
+ * selected city dimension (`Born in`, `Lives in`, `Met in`, or `All Cities`).
+ * @param {readonly MapMarker[]} markers - Filtered markers to position.
+ * @param {CityFilterDimension} dimension - Active Map city filter dimension.
+ * @returns {MapMarker[]} Dimension-positioned markers.
+ */
+export function resolveMarkersForCityDimension(
+  markers: readonly MapMarker[],
+  dimension: CityFilterDimension,
+): MapMarker[] {
+  return markers.map((marker) => resolveMarkerForCityDimension(marker, dimension));
 }
