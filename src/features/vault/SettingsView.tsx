@@ -19,6 +19,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  LogIn,
   LogOut,
   Mail,
   Shield,
@@ -63,7 +64,6 @@ interface CollapsibleCardHeaderProps {
   icon: ReactNode;
   iconBgClass: string;
   title: string;
-  subtitle: string;
   expanded: boolean;
   toggleAriaLabel: string;
   onToggle: () => void;
@@ -75,7 +75,6 @@ function CollapsibleCardHeader({
   icon,
   iconBgClass,
   title,
-  subtitle,
   expanded,
   toggleAriaLabel,
   onToggle,
@@ -88,12 +87,9 @@ function CollapsibleCardHeader({
         >
           {icon}
         </div>
-        <div className="min-w-0">
-          <h2 id={headingId} className="text-sm font-bold text-white">
-            {title}
-          </h2>
-          <p className="text-xs text-neutral-400">{subtitle}</p>
-        </div>
+        <h2 id={headingId} className="min-w-0 truncate text-sm font-bold text-white">
+          {title}
+        </h2>
       </div>
 
       <button
@@ -141,6 +137,7 @@ export function SettingsView({
 }: SettingsViewProps): React.JSX.Element {
   const { locale, setLocale, t } = useTranslation();
   const emailInputRef = useRef<HTMLInputElement>(null);
+  const accountSectionRef = useRef<HTMLElement>(null);
 
   const [expandedSections, setExpandedSections] = useState<Record<CollapsibleSectionKey, boolean>>({
     language: true,
@@ -254,6 +251,19 @@ export function SettingsView({
     }
   };
 
+  const handleHeaderSignInClick = (): void => {
+    setExpandedSections((prev) => ({
+      ...prev,
+      account: true,
+    }));
+    requestAnimationFrame(() => {
+      accountSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      if (supabaseConfigured && emailInputRef.current && !emailInputRef.current.disabled) {
+        emailInputRef.current.focus();
+      }
+    });
+  };
+
   const handleBillingAction = async (): Promise<void> => {
     setBillingError(null);
     setBusyAction('billing');
@@ -281,9 +291,12 @@ export function SettingsView({
         : t('settings.privacy.cachePlural', { count: localPinCount });
 
   return (
-    <div data-testid="settings-page" className="min-h-dvh bg-black text-white">
-      {/* Sticky Full-Page Header */}
-      <header className="sticky top-0 z-30 border-b border-white/15 bg-black/95 px-4 py-3 backdrop-blur-md">
+    <div
+      data-testid="settings-page"
+      className="flex h-dvh w-full flex-col overflow-hidden overscroll-none bg-black text-white"
+    >
+      {/* Anchored Full-Page Header */}
+      <header className="relative z-30 shrink-0 border-b border-white/15 bg-black/95 px-4 py-3 backdrop-blur-md">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
           <button
             type="button"
@@ -297,24 +310,53 @@ export function SettingsView({
 
           <h1 className="text-base font-bold tracking-tight text-white">{t('settings.title')}</h1>
 
-          <span
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+          <button
+            type="button"
+            data-testid="settings-header-auth-button"
+            disabled={isBusy}
+            aria-label={
+              signedInEmail ? t('settings.headerSignOutAria') : t('settings.headerSignInAria')
+            }
+            title={
+              signedInEmail ? t('settings.headerSignOutAria') : t('settings.headerSignInAria')
+            }
+            onClick={() => {
+              if (signedInEmail) {
+                void handleSignOutClick();
+              } else {
+                handleHeaderSignInClick();
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:opacity-50 ${
               signedInEmail
-                ? 'bg-white text-black'
-                : 'border border-white/15 bg-[#111111] text-neutral-300'
+                ? 'bg-white text-black hover:bg-neutral-200'
+                : 'border border-white/20 bg-[#111111] text-neutral-200 hover:bg-white/10 hover:text-white'
             }`}
           >
-            {signedInEmail ? t('settings.signedIn') : t('settings.signedOut')}
-          </span>
+            {busyAction === 'signout' ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            ) : signedInEmail ? (
+              <LogOut className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <LogIn className="h-3 w-3" aria-hidden="true" />
+            )}
+            <span>
+              {busyAction === 'signout'
+                ? t('settings.account.signingOut')
+                : signedInEmail
+                  ? t('settings.signedIn')
+                  : t('settings.signedOut')}
+            </span>
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl space-y-5 px-4 py-6 pb-14">
+      <main className="dd-scroll-rails min-h-0 w-full flex-1 space-y-5 overflow-x-hidden overflow-y-auto overscroll-x-none overscroll-y-contain touch-pan-y px-4 py-6 pb-14">
         {/* 1. Plan & Billing Card (Pinned permanently at the top — non-collapsible) */}
         <section
           aria-labelledby="settings-billing-heading"
           data-testid="plan-billing-section"
-          className="space-y-3 rounded-2xl border border-red-500/35 bg-[#080808] p-5"
+          className="mx-auto max-w-2xl space-y-3 rounded-2xl border border-red-500/35 bg-[#080808] p-5"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
@@ -331,11 +373,10 @@ export function SettingsView({
 
             <span
               data-testid="account-tier-badge"
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wide ${
-                isPro
-                  ? 'border border-red-500/40 bg-red-600/20 text-red-300'
-                  : 'border border-white/15 bg-[#111111] text-neutral-200'
-              }`}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wide ${isPro
+                ? 'border border-red-500/40 bg-red-600/20 text-red-300'
+                : 'border border-white/15 bg-[#111111] text-neutral-200'
+                }`}
             >
               {isPro && <Crown className="h-3 w-3" aria-hidden="true" />}
               {isPro ? t('settings.billing.tierPro') : t('settings.billing.tierFree')}
@@ -352,11 +393,10 @@ export function SettingsView({
                 type="button"
                 disabled={isBusy}
                 onClick={() => void handleBillingAction()}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-50 ${
-                  isPro
-                    ? 'border border-white/20 bg-white/10 text-white hover:bg-white/15'
-                    : 'bg-red-600 text-white shadow-lg shadow-red-600/20 hover:bg-red-500'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-50 ${isPro
+                  ? 'border border-white/20 bg-white/10 text-white hover:bg-white/15'
+                  : 'bg-red-600 text-white shadow-lg shadow-red-600/20 hover:bg-red-500'
+                  }`}
               >
                 {busyAction === 'billing' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -392,7 +432,7 @@ export function SettingsView({
         <section
           aria-labelledby="settings-language-heading"
           data-testid="language-section"
-          className="space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-5"
+          className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-5"
         >
           <CollapsibleCardHeader
             headingId="settings-language-heading"
@@ -400,7 +440,6 @@ export function SettingsView({
             icon={<Globe className="h-4 w-4" aria-hidden="true" />}
             iconBgClass="border border-white/15 bg-[#111111] text-white"
             title={t('settings.language.title')}
-            subtitle={t('settings.language.subtitle')}
             expanded={expandedSections.language}
             toggleAriaLabel={t('settings.toggleSectionAria', {
               section: t('settings.language.title'),
@@ -412,42 +451,50 @@ export function SettingsView({
             <div
               id="settings-language-panel"
               data-testid="language-section-body"
-              role="radiogroup"
-              aria-label={t('settings.language.groupAria')}
-              className="grid grid-cols-3 gap-2"
+              className="space-y-3"
             >
-              {SUPPORTED_LOCALES.map((option) => {
-                const selected = locale === option.code;
-                return (
-                  <button
-                    key={option.code}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    data-testid={`language-option-${option.code}`}
-                    onClick={() => setLocale(option.code)}
-                    className={`flex flex-col items-center justify-center rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
-                      selected
-                        ? 'border-red-500/60 bg-red-600/20 text-white ring-1 ring-red-500/40'
-                        : 'border-white/15 bg-[#111111] text-neutral-300 hover:bg-white/10 hover:text-white'
-                    }`}
-                  >
-                    <span>{option.nativeLabel}</span>
-                    <span className="mt-0.5 text-[10px] font-medium text-neutral-400 uppercase">
-                      {option.code}
-                    </span>
-                  </button>
-                );
-              })}
+              <p data-testid="language-section-subtitle" className="text-xs text-neutral-400">
+                {t('settings.language.subtitle')}
+              </p>
+              <div
+                role="radiogroup"
+                aria-label={t('settings.language.groupAria')}
+                className="grid grid-cols-3 gap-2"
+              >
+                {SUPPORTED_LOCALES.map((option) => {
+                  const selected = locale === option.code;
+                  return (
+                    <button
+                      key={option.code}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`language-option-${option.code}`}
+                      onClick={() => setLocale(option.code)}
+                      className={`flex flex-col items-center justify-center rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                        selected
+                          ? 'border-red-500/60 bg-red-600/20 text-white ring-1 ring-red-500/40'
+                          : 'border-white/15 bg-[#111111] text-neutral-300 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      <span>{option.nativeLabel}</span>
+                      <span className="mt-0.5 text-[10px] font-medium text-neutral-400 uppercase">
+                        {option.code}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </section>
 
         {/* 3. Account & Authentication Card (Collapsible) */}
         <section
+          ref={accountSectionRef}
           aria-labelledby="settings-account-heading"
           data-testid="account-auth-section"
-          className="space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-5"
+          className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-5"
         >
           <CollapsibleCardHeader
             headingId="settings-account-heading"
@@ -455,7 +502,6 @@ export function SettingsView({
             icon={<UserCheck className="h-4 w-4" aria-hidden="true" />}
             iconBgClass="border border-red-500/30 bg-red-600/15 text-red-400"
             title={t('settings.account.title')}
-            subtitle={t('settings.account.subtitle')}
             expanded={expandedSections.account}
             toggleAriaLabel={t('settings.toggleSectionAria', {
               section: t('settings.account.title'),
@@ -464,7 +510,14 @@ export function SettingsView({
           />
 
           {expandedSections.account && (
-            <div id="settings-account-panel" data-testid="account-auth-section-body">
+            <div
+              id="settings-account-panel"
+              data-testid="account-auth-section-body"
+              className="space-y-3"
+            >
+              <p data-testid="account-auth-section-subtitle" className="text-xs text-neutral-400">
+                {t('settings.account.subtitle')}
+              </p>
               {signedInEmail ? (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/25 bg-[#111111] p-4">
@@ -649,7 +702,7 @@ export function SettingsView({
         <section
           aria-labelledby="settings-connected-heading"
           data-testid="connected-accounts-section"
-          className="space-y-3 rounded-2xl border border-white/15 bg-[#080808] p-5"
+          className="mx-auto max-w-2xl space-y-3 rounded-2xl border border-white/15 bg-[#080808] p-5"
         >
           <CollapsibleCardHeader
             headingId="settings-connected-heading"
@@ -657,7 +710,6 @@ export function SettingsView({
             icon={<Link2 className="h-4 w-4" aria-hidden="true" />}
             iconBgClass="border border-white/15 bg-[#111111] text-white"
             title={t('settings.connected.title')}
-            subtitle={t('settings.connected.subtitle')}
             expanded={expandedSections.connected}
             toggleAriaLabel={t('settings.toggleSectionAria', {
               section: t('settings.connected.title'),
@@ -666,7 +718,17 @@ export function SettingsView({
           />
 
           {expandedSections.connected && (
-            <div id="settings-connected-panel" data-testid="connected-accounts-section-body">
+            <div
+              id="settings-connected-panel"
+              data-testid="connected-accounts-section-body"
+              className="space-y-3"
+            >
+              <p
+                data-testid="connected-accounts-section-subtitle"
+                className="text-xs text-neutral-400"
+              >
+                {t('settings.connected.subtitle')}
+              </p>
               {signedInEmail ? (
                 <div className="space-y-3 rounded-xl border border-white/15 bg-[#111111] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -735,7 +797,7 @@ export function SettingsView({
         <section
           aria-labelledby="settings-privacy-heading"
           data-testid="privacy-preferences-section"
-          className="space-y-3 rounded-2xl border border-white/15 bg-[#080808] p-5"
+          className="mx-auto max-w-2xl space-y-3 rounded-2xl border border-white/15 bg-[#080808] p-5"
         >
           <CollapsibleCardHeader
             headingId="settings-privacy-heading"
@@ -743,7 +805,6 @@ export function SettingsView({
             icon={<Shield className="h-4 w-4" aria-hidden="true" />}
             iconBgClass="border border-white/15 bg-[#111111] text-white"
             title={t('settings.privacy.title')}
-            subtitle={t('settings.privacy.subtitle')}
             expanded={expandedSections.privacy}
             toggleAriaLabel={t('settings.toggleSectionAria', {
               section: t('settings.privacy.title'),
@@ -755,58 +816,66 @@ export function SettingsView({
             <div
               id="settings-privacy-panel"
               data-testid="privacy-preferences-section-body"
-              className="divide-y divide-white/15 rounded-xl border border-white/15 bg-[#111111]"
+              className="space-y-3"
             >
-              <div className="flex items-center justify-between gap-3 p-4">
-                <div className="space-y-0.5">
-                  <p className="text-xs font-semibold text-white">
-                    {t('settings.privacy.discreetTitle')}
-                  </p>
-                  <p className="text-[11px] text-neutral-400">
-                    {t('settings.privacy.discreetDesc')}
-                    {hasPassphraseLock ? t('settings.privacy.passphraseProtectedSuffix') : '.'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={discreetMode}
-                  onClick={onToggleDiscreet}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                    discreetMode
-                      ? 'bg-white text-black ring-1 ring-white'
-                      : 'border border-white/15 bg-black text-neutral-200 hover:bg-white/10'
-                  }`}
-                >
-                  {discreetMode ? (
-                    <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <ShieldOff className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  {discreetMode ? t('common.on') : t('common.off')}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 p-4">
-                <div className="flex items-start gap-2.5">
-                  <Database
-                    className="mt-0.5 h-4 w-4 shrink-0 text-neutral-400"
-                    aria-hidden="true"
-                  />
+              <p
+                data-testid="privacy-preferences-section-subtitle"
+                className="text-xs text-neutral-400"
+              >
+                {t('settings.privacy.subtitle')}
+              </p>
+              <div className="divide-y divide-white/15 rounded-xl border border-white/15 bg-[#111111]">
+                <div className="flex items-center justify-between gap-3 p-4">
                   <div className="space-y-0.5">
                     <p className="text-xs font-semibold text-white">
-                      {t('settings.privacy.localCacheTitle')}
+                      {t('settings.privacy.discreetTitle')}
                     </p>
-                    <p data-testid="local-cache-status" className="text-[11px] text-neutral-400">
-                      {localCacheText}
+                    <p className="text-[11px] text-neutral-400">
+                      {t('settings.privacy.discreetDesc')}
+                      {hasPassphraseLock ? t('settings.privacy.passphraseProtectedSuffix') : '.'}
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={discreetMode}
+                    onClick={onToggleDiscreet}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                      discreetMode
+                        ? 'bg-white text-black ring-1 ring-white'
+                        : 'border border-white/15 bg-black text-neutral-200 hover:bg-white/10'
+                    }`}
+                  >
+                    {discreetMode ? (
+                      <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <ShieldOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {discreetMode ? t('common.on') : t('common.off')}
+                  </button>
                 </div>
-                <span className="shrink-0 rounded-full border border-white/15 bg-black px-2.5 py-0.5 text-[11px] font-medium text-neutral-300">
-                  {signedInEmail
-                    ? t('settings.privacy.syncedBadge')
-                    : t('settings.privacy.localOnlyBadge')}
-                </span>
+
+                <div className="flex items-center justify-between gap-3 p-4">
+                  <div className="flex items-start gap-2.5">
+                    <Database
+                      className="mt-0.5 h-4 w-4 shrink-0 text-neutral-400"
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold text-white">
+                        {t('settings.privacy.localCacheTitle')}
+                      </p>
+                      <p data-testid="local-cache-status" className="text-[11px] text-neutral-400">
+                        {localCacheText}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-full border border-white/15 bg-black px-2.5 py-0.5 text-[11px] font-medium text-neutral-300">
+                    {signedInEmail
+                      ? t('settings.privacy.syncedBadge')
+                      : t('settings.privacy.localOnlyBadge')}
+                  </span>
+                </div>
               </div>
             </div>
           )}
@@ -817,7 +886,7 @@ export function SettingsView({
           <section
             aria-labelledby="settings-vault-heading"
             data-testid="settings-vault-section"
-            className="space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-5"
+            className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-white/15 bg-[#080808] p-5"
           >
             <CollapsibleCardHeader
               headingId="settings-vault-heading"
@@ -825,7 +894,6 @@ export function SettingsView({
               icon={<Lock className="h-4 w-4" aria-hidden="true" />}
               iconBgClass="border border-white/15 bg-[#111111] text-white"
               title={t('settings.vault.title')}
-              subtitle={t('settings.vault.subtitle')}
               expanded={expandedSections.vault}
               toggleAriaLabel={t('settings.toggleSectionAria', {
                 section: t('settings.vault.title'),
@@ -834,7 +902,17 @@ export function SettingsView({
             />
 
             {expandedSections.vault && (
-              <div id="settings-vault-panel" data-testid="settings-vault-section-body">
+              <div
+                id="settings-vault-panel"
+                data-testid="settings-vault-section-body"
+                className="space-y-3"
+              >
+                <p
+                  data-testid="settings-vault-section-subtitle"
+                  className="text-xs text-neutral-400"
+                >
+                  {t('settings.vault.subtitle')}
+                </p>
                 {vaultSection}
               </div>
             )}

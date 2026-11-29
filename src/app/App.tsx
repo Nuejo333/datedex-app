@@ -5,6 +5,7 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   BookHeart,
   Globe2,
   Plus,
@@ -81,11 +82,12 @@ import { HudStatsBar } from '../features/pokedex/HudStatsBar';
 import { PokedexDashboard } from '../features/pokedex/PokedexDashboard';
 import { RizzCoachPanel } from '../features/rizz-coach/RizzCoachPanel';
 import { ImportView } from '../features/spreadsheet/SpreadsheetPanel';
+import { StatsDashboard } from '../features/stats/StatsDashboard';
 import { SettingsView } from '../features/vault/SettingsView';
 import { VaultLockDialog } from '../features/vault/VaultLockDialog';
 import { VaultPanel } from '../features/vault/VaultPanel';
 
-type ActiveTab = 'pokedex' | 'map' | 'rizz';
+type ActiveTab = 'pokedex' | 'map' | 'rizz' | 'stats';
 
 /**
  * Root Datédex PWA component orchestrating local-first storage, Vault privacy controls,
@@ -123,9 +125,12 @@ function AppShell(): React.JSX.Element {
   useVisualViewportBottomOffset(isKeyboardOpen);
   useAutoCenterFocusedField(mainScrollRef, activeTab !== 'map' && !editorOpen);
 
-  // Reset per-page sponsor dismissal whenever the user navigates to another tab or full-screen view
+  // Reset per-page sponsor dismissal and scroll position whenever navigating between views
   useEffect(() => {
     setAdBannerDismissed(false);
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
   }, [activeTab, settingsOpen, importOpen]);
 
   const supabaseConfigured = isSupabaseConfigured();
@@ -700,29 +705,28 @@ function AppShell(): React.JSX.Element {
     { id: 'pokedex', label: t('app.dock.pokedex'), icon: BookHeart },
     { id: 'map', label: t('app.dock.map'), icon: Globe2 },
     { id: 'rizz', label: t('app.dock.rizz'), icon: Sparkles },
+    { id: 'stats', label: t('app.dock.stats'), icon: BarChart3 },
   ];
   const isMapTab = activeTab === 'map';
+  // Hide floating dock & '+' button ONLY when a genuine mobile keyboard is open (and never
+  // unpredictably during Map pan/zoom gestures when the pin editor modal is closed).
+  const hideFloatingChrome = isKeyboardOpen && (editorOpen || !isMapTab);
   const sponsorResetKey = `${activeTab}:${settingsOpen ? '1' : '0'}:${importOpen ? '1' : '0'}`;
 
   return (
-    <div
-      className={
-        isMapTab
-          ? 'flex h-dvh w-full flex-col overflow-hidden overscroll-none bg-black text-white'
-          : 'min-h-dvh w-full overflow-x-clip overscroll-x-none bg-black text-white'
-      }
-    >
-      {/* Persistently anchored top header, 4-card stats bar, and Sponsored banner */}
+    <div className="flex h-dvh w-full flex-col overflow-hidden overscroll-none bg-black text-white">
+      {/* Persistently anchored top header, 3-card core stats bar, and Sponsored banner */}
       <div
         data-testid="sticky-top-chrome"
-        className={`${
-          isMapTab ? 'relative shrink-0' : 'sticky top-0'
-        } z-30 border-b border-white/15 bg-black/95 backdrop-blur-md`}
+        className="relative z-30 shrink-0 border-b border-white/15 bg-black/95 backdrop-blur-md"
       >
         <HudStatsBar
           stats={hudStats}
           discreetMode={vaultSettings.discreetMode}
-          hideStats={vaultSettings.discreetMode && (activeTab === 'map' || activeTab === 'pokedex')}
+          hideStats={
+            vaultSettings.discreetMode &&
+            (activeTab === 'map' || activeTab === 'pokedex' || activeTab === 'stats')
+          }
           isPro={isPro}
           isSignedIn={Boolean(session?.user)}
           signedInEmail={session?.user?.email ?? null}
@@ -750,17 +754,18 @@ function AppShell(): React.JSX.Element {
 
       <main
         ref={mainScrollRef}
+        data-testid="app-main-container"
         className={
           isMapTab
             ? 'relative flex min-h-0 w-full flex-1 flex-col overflow-hidden'
-            : `mx-auto w-full max-w-2xl space-y-4 overflow-x-clip px-4 pt-4 ${
-                isKeyboardOpen ? 'pb-[calc(10rem+env(safe-area-inset-bottom,0px))]' : 'pb-28'
+            : `dd-scroll-rails min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto overscroll-x-none overscroll-y-contain touch-pan-y px-4 pt-4 ${
+                hideFloatingChrome ? 'pb-[calc(10rem+env(safe-area-inset-bottom,0px))]' : 'pb-28'
               }`
         }
       >
 
         {activeTab === 'pokedex' && (
-          <>
+          <div className="mx-auto w-full max-w-2xl space-y-4">
             <PokedexDashboard
               pins={pins}
               discreetMode={vaultSettings.discreetMode}
@@ -778,7 +783,7 @@ function AppShell(): React.JSX.Element {
               discreetMode={vaultSettings.discreetMode}
               resetKey={sponsorResetKey}
             />
-          </>
+          </div>
         )}
 
         {activeTab === 'map' && (
@@ -843,7 +848,7 @@ function AppShell(): React.JSX.Element {
         )}
 
         {activeTab === 'rizz' && (
-          <div className="space-y-4">
+          <div className="mx-auto w-full max-w-2xl space-y-4">
             <RizzCoachPanel
               isAuthenticated={Boolean(session?.user)}
               isPro={isPro}
@@ -860,36 +865,46 @@ function AppShell(): React.JSX.Element {
             />
           </div>
         )}
+
+        {activeTab === 'stats' && (
+          <div className="mx-auto w-full max-w-2xl space-y-4">
+            <StatsDashboard pins={pins} discreetMode={vaultSettings.discreetMode} />
+          </div>
+        )}
       </main>
 
-      {/* One-handed Floating Add Button on bottom-left (zoom- & visualViewport-safe, hidden while mobile keyboard is open) */}
+      {/* One-handed Floating Add Button on bottom-left (zoom- & visualViewport-safe, hidden only while mobile keyboard is open) */}
       <button
         type="button"
         data-testid="floating-add-button"
-        data-keyboard-hidden={isKeyboardOpen ? 'true' : 'false'}
+        data-keyboard-hidden={hideFloatingChrome ? 'true' : 'false'}
         aria-label={t('app.logNewConnectionAria')}
-        aria-hidden={isKeyboardOpen || undefined}
-        tabIndex={isKeyboardOpen ? -1 : undefined}
+        aria-hidden={hideFloatingChrome || undefined}
+        tabIndex={hideFloatingChrome ? -1 : undefined}
         onClick={() => {
           setEditingPin(null);
           setDroppedCoord(null);
           setEditorOpen(true);
         }}
         className={`fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom,0px))+var(--dd-vv-bottom,0px)+4.75rem)] left-4 z-40 flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-red-600 text-white shadow-xl shadow-red-600/30 ring-1 ring-white/15 transition-all duration-150 hover:scale-105 hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
-          isKeyboardOpen ? 'pointer-events-none invisible translate-y-4 opacity-0' : 'visible opacity-100'
+          hideFloatingChrome
+            ? 'pointer-events-none invisible translate-y-4 opacity-0'
+            : 'visible opacity-100'
         }`}
       >
         <Plus className="h-6 w-6" aria-hidden="true" />
       </button>
 
-      {/* Floating Monochrome Pill Bottom Navigation Dock (zoom- & visualViewport-safe, hidden while mobile keyboard is open) */}
+      {/* Floating Monochrome Pill Bottom Navigation Dock (zoom- & visualViewport-safe, hidden only while mobile keyboard is open) */}
       <nav
         aria-label={t('app.primaryNavAria')}
         data-testid="floating-dock"
-        data-keyboard-hidden={isKeyboardOpen ? 'true' : 'false'}
-        aria-hidden={isKeyboardOpen || undefined}
+        data-keyboard-hidden={hideFloatingChrome ? 'true' : 'false'}
+        aria-hidden={hideFloatingChrome || undefined}
         className={`fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom,0px))+var(--dd-vv-bottom,0px))] left-1/2 z-30 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 rounded-full border border-white/15 bg-[#080808]/90 p-1.5 shadow-2xl shadow-black/80 ring-1 ring-white/5 backdrop-blur-xl transition-all duration-150 ${
-          isKeyboardOpen ? 'pointer-events-none invisible translate-y-4 opacity-0' : 'visible opacity-100'
+          hideFloatingChrome
+            ? 'pointer-events-none invisible translate-y-4 opacity-0'
+            : 'visible opacity-100'
         }`}
       >
         <div className="flex min-w-0 items-center gap-1">
@@ -900,10 +915,10 @@ function AppShell(): React.JSX.Element {
               <button
                 key={item.id}
                 type="button"
-                tabIndex={isKeyboardOpen ? -1 : undefined}
+                tabIndex={hideFloatingChrome ? -1 : undefined}
                 onClick={() => setActiveTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`inline-flex min-w-[68px] shrink flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium transition sm:min-w-[78px] sm:px-3.5 ${
+                className={`inline-flex min-w-[64px] shrink flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-medium transition sm:min-w-[78px] sm:px-3.5 ${
                   isActive
                     ? 'bg-red-600/20 text-white ring-1 ring-red-500/60'
                     : 'text-neutral-400 hover:bg-white/5 hover:text-white'

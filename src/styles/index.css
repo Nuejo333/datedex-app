@@ -39,7 +39,7 @@ body {
   background-color: var(--datedex-bg);
   color: var(--datedex-fg);
   overflow-x: clip;
-  overscroll-behavior-x: none;
+  overscroll-behavior: none;
 }
 
 @supports not (scrollbar-color: auto) {
@@ -99,6 +99,16 @@ body {
     touch-action: pan-y;
     scroll-padding-top: 1rem;
     scroll-padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Single predictable vertical scroll container for scrollable tabs/views (keeps scrolling on rails) */
+  .dd-scroll-rails {
+    -webkit-overflow-scrolling: touch;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-x: none;
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
   }
   /* Viewport-aware popover progressive enhancement for appearance picker */
   .dd-popover-panel {

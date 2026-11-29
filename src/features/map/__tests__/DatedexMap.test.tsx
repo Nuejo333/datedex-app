@@ -1216,11 +1216,52 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
     }
   });
 
-  it('requires strictly >3s hold on empty map canvas without moving >8px to trigger onMapClick with unprojected coordinate', () => {
+  it('toggles visibility of the map filter bar via Hide/Show Filters without losing active filter state', () => {
+    render(
+      <DatedexMap
+        markers={SAMPLE_MARKERS}
+        pins={SAMPLE_PINS}
+        discreetMode={false}
+        viewport={{ latitude: 47, longitude: 6, zoom: 7 }}
+        onViewportChange={vi.fn()}
+        onSelectMarker={vi.fn()}
+        onMapClick={vi.fn()}
+      />,
+    );
+
+    const toggleBtn = screen.getByTestId('map-filters-toggle');
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(toggleBtn).toHaveTextContent('Hide Filters');
+    expect(screen.getByTestId('map-filters-controls')).toBeInTheDocument();
+
+    // Activate a city filter (Lives in London -> only Julia Vance)
+    fireEvent.change(screen.getByTestId('map-city-dimension'), { target: { value: 'livingCity' } });
+    fireEvent.change(screen.getByTestId('map-city-value'), { target: { value: 'London' } });
+    expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[0]!.id}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`map-pin-${SAMPLE_PINS[1]!.id}`)).not.toBeInTheDocument();
+
+    // Collapse filters: controls disappear, active indicator dot appears, filtered pins remain intact
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(toggleBtn).toHaveTextContent('Show Filters');
+    expect(screen.queryByTestId('map-filters-controls')).not.toBeInTheDocument();
+    expect(screen.getByTestId('map-filters-active-dot')).toBeInTheDocument();
+    expect(screen.getByTestId(`map-pin-${SAMPLE_PINS[0]!.id}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`map-pin-${SAMPLE_PINS[1]!.id}`)).not.toBeInTheDocument();
+
+    // Re-expand filters: active selections are preserved
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('map-city-dimension')).toHaveValue('livingCity');
+    expect(screen.getByTestId('map-city-value')).toHaveValue('London');
+  });
+
+  it('requires <=2s (2000ms) stationary hold on empty map canvas without moving >8px to trigger onMapClick with unprojected coordinate', () => {
     vi.useFakeTimers();
     const onMapClick = vi.fn();
 
     try {
+      expect(MAP_LONG_PRESS_DURATION_MS).toBeLessThanOrEqual(2000);
       render(
         <DatedexMap
           markers={SAMPLE_MARKERS}
@@ -1246,10 +1287,10 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
         toJSON: () => ({}),
       });
 
-      // 1. Short hold (< 3000ms) cancelled on release -> must NOT open modal
+      // 1. Short hold (< 2000ms) cancelled on release -> must NOT open modal
       fireEvent.mouseDown(canvas, { clientX: 120, clientY: 160, button: 0 });
       act(() => {
-        vi.advanceTimersByTime(2500);
+        vi.advanceTimersByTime(1200);
       });
       fireEvent.mouseUp(window);
       act(() => {
@@ -1260,15 +1301,15 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
       // 2. Hold moved > 8px -> must cancel and NOT trigger onMapClick
       fireEvent.mouseDown(canvas, { clientX: 120, clientY: 160, button: 0 });
       act(() => {
-        vi.advanceTimersByTime(1500);
+        vi.advanceTimersByTime(900);
       });
       fireEvent.mouseMove(window, { clientX: 140, clientY: 160 });
       act(() => {
-        vi.advanceTimersByTime(2500);
+        vi.advanceTimersByTime(1500);
       });
       expect(onMapClick).not.toHaveBeenCalled();
 
-      // 3. Steady hold > 3000ms -> triggers onMapClick with exact unprojected coordinates
+      // 3. Steady hold for 2000ms -> triggers onMapClick with exact unprojected coordinates
       fireEvent.mouseDown(canvas, { clientX: 123.5, clientY: 61.4, button: 0 });
       act(() => {
         vi.advanceTimersByTime(MAP_LONG_PRESS_DURATION_MS);
@@ -1284,7 +1325,7 @@ describe('DatedexMap (Mapbox GL v3 Monochrome 3D-to-2D-to-3D)', () => {
     }
   });
 
-  it('activates pin repositioning after >3s hold on an existing pin, drags live, commits on release, and supports Cancel', () => {
+  it('activates pin repositioning after 2s (<=2000ms) hold on an existing pin, drags live, commits on release, and supports Cancel', () => {
     vi.useFakeTimers();
     const onRepositionPin = vi.fn();
     const onSelectMarker = vi.fn();

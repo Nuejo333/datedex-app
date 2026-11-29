@@ -18,7 +18,12 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(page.getByRole('heading', { name: 'Welcome to Datédex' })).toHaveCount(0);
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
     const stickyTop = page.getByTestId('sticky-top-chrome');
+    // Top stats bar has 3 core cards (Dates, Countries, Avg /10) and NO Dates2Bed
     await expect(stickyTop.getByTestId('hud-dates')).toHaveText('0');
+    await expect(stickyTop.getByTestId('hud-countries')).toHaveText('0');
+    await expect(stickyTop.getByTestId('hud-avg-rating')).toBeVisible();
+    await expect(stickyTop.getByTestId('hud-dates2bed')).toHaveCount(0);
+    await expect(stickyTop.getByText('Dates2Bed')).toHaveCount(0);
     await expect(stickyTop.getByTestId('ad-banner-slot')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Hide HUD' })).toHaveCount(0);
 
@@ -34,17 +39,38 @@ test.describe('Datédex Mobile PWA E2E', () => {
       (discreetBox?.x ?? 0) + 1,
     );
 
-    // Floating dock has exactly 3 tabs (Pokédex, Map, Rizz AI) — zero Vault or Import
+    // Floating dock has 4 tabs in order (Pokédex, Map, Rizz AI, Stats) — zero Vault or Import
     const floatingDock = page.getByTestId('floating-dock');
-    await expect(floatingDock.getByRole('button')).toHaveCount(3);
+    await expect(floatingDock.getByRole('button')).toHaveCount(4);
     await expect(floatingDock.getByRole('button', { name: 'Pokédex' })).toBeVisible();
     await expect(floatingDock.getByRole('button', { name: 'Map' })).toHaveAttribute(
       'aria-current',
       'page',
     );
-    await expect(floatingDock.getByRole('button', { name: 'Rizz AI' })).toBeVisible();
+    const rizzDockBtn = floatingDock.getByRole('button', { name: 'Rizz AI' });
+    const statsDockBtn = floatingDock.getByRole('button', { name: 'Stats' });
+    await expect(rizzDockBtn).toBeVisible();
+    await expect(statsDockBtn).toBeVisible();
+    // Stats tab sits immediately to the right of Rizz AI
+    const rizzDockBox = await rizzDockBtn.boundingBox();
+    const statsDockBox = await statsDockBtn.boundingBox();
+    expect(rizzDockBox).not.toBeNull();
+    expect(statsDockBox).not.toBeNull();
+    expect((rizzDockBox?.x ?? 0) + (rizzDockBox?.width ?? 0)).toBeLessThanOrEqual(
+      (statsDockBox?.x ?? 0) + 2,
+    );
     await expect(floatingDock.getByRole('button', { name: 'Vault' })).toHaveCount(0);
     await expect(floatingDock.getByRole('button', { name: 'Import' })).toHaveCount(0);
+
+    // Viewport height shifts on Map WITHOUT an active text input (e.g. Safari toolbar shift)
+    // must NEVER hide the floating dock or floating '+' button
+    const addBtnInitial = page.getByTestId('floating-add-button');
+    await page.setViewportSize({ width: 390, height: 680 });
+    await expect(floatingDock).toBeVisible();
+    await expect(floatingDock).toHaveAttribute('data-keyboard-hidden', 'false');
+    await expect(addBtnInitial).toBeVisible();
+    await expect(addBtnInitial).toHaveAttribute('data-keyboard-hidden', 'false');
+    await page.setViewportSize({ width: 390, height: 844 });
 
     // Map region fills remaining viewport cleanly beneath sticky-top-chrome with ZERO page-level vertical scrolling
     const mapRegion = page.getByRole('region', { name: 'Datédex Monochrome 3D Map' });
@@ -279,6 +305,9 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await page.getByTestId('pin-living-city-suggestions').getByRole('option', { name: /London/ }).click();
 
     await page.getByLabel('Date We Met (First Date) *').fill('2026-10-10');
+    await page.getByLabel('Total Spent on Dates').fill('120');
+    await page.getByLabel('Intimacy Level').selectOption('sex');
+    await page.getByLabel('Dates2Bed (Dates to Intimacy)').selectOption('1');
     await page.getByLabel('First Intimate Date').fill('2026-10-15');
     await page.getByLabel('The Story / How It Went').fill('Brera espresso');
     await page.getByRole('button', { name: 'Save #1' }).click();
@@ -400,6 +429,19 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(mapRegion).toContainText('🇫🇷');
     await expect(mapRegion).not.toContainText('JV');
 
+    // Hide / Show Filters toggle collapses the map filter bar without losing active filter state
+    const mapFiltersToggle = page.getByTestId('map-filters-toggle');
+    await expect(mapFiltersToggle).toHaveText(/Hide Filters/);
+    await mapFiltersToggle.click();
+    await expect(page.getByTestId('map-filters-controls')).toHaveCount(0);
+    await expect(page.getByTestId('map-filters-active-dot')).toBeVisible();
+    await expect(mapRegion.locator('[data-pin-shape="teardrop"]')).toHaveCount(1);
+    await expect(mapRegion).toContainText('🇫🇷');
+    await mapFiltersToggle.click();
+    await expect(page.getByTestId('map-filters-controls')).toBeVisible();
+    await expect(page.getByTestId('map-city-dimension')).toHaveValue('metCity');
+    await expect(page.getByTestId('map-city-value')).toHaveValue('Madrid');
+
     // Clear city filter on Map restores both pins
     await page.getByTestId('map-city-filter-clear').click();
     await expect(mapRegion.locator('[data-pin-shape="teardrop"]')).toHaveCount(2);
@@ -432,6 +474,23 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await page.getByRole('button', { name: 'Active' }).click();
     await expect(page.getByTestId('hud-stats-grid')).toBeVisible();
     await expect(page.getByRole('heading', { name: /Rating Distribution/i })).toHaveCount(0);
+    // Moved stats panels are no longer rendered on Pokédex
+    await expect(page.getByRole('heading', { name: /World Coverage/i })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: /Top Nationalities/i })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: /Achievement Badges/i })).toHaveCount(0);
+
+    // Verify Pokédex scrolls on rails inside a single vertical scroll container with zero horizontal overflow
+    const mainScroll = page.getByTestId('app-main-container');
+    await expect(mainScroll).toHaveCSS('overflow-x', 'hidden');
+    await expect(mainScroll).toHaveCSS('overflow-y', 'auto');
+    await expect(mainScroll).toHaveCSS('overscroll-behavior-y', 'contain');
+    await expect(mainScroll).toHaveCSS('touch-action', 'pan-y');
+
+    // Toolbar height jitter without focused input keeps floating dock and '+' visible on Pokédex
+    await page.setViewportSize({ width: 390, height: 680 });
+    await expect(floatingDock).toBeVisible();
+    await expect(addBtn).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
 
     // Verify Pokédex page has zero horizontal overflow and >=16px mobile inputs/selects
     const pokedexLayoutMetrics = await page.evaluate(() => {
@@ -446,11 +505,13 @@ test.describe('Datédex Mobile PWA E2E', () => {
       );
       return {
         docOverflow: docEl.scrollWidth - docEl.clientWidth,
+        docVerticalOverflow: docEl.scrollHeight - docEl.clientHeight,
         dashboardOverflow: dashboard ? dashboard.scrollWidth - dashboard.clientWidth : 999,
         minFontSizePx,
       };
     });
     expect(pokedexLayoutMetrics.docOverflow).toBeLessThanOrEqual(1);
+    expect(pokedexLayoutMetrics.docVerticalOverflow).toBeLessThanOrEqual(1);
     expect(pokedexLayoutMetrics.dashboardOverflow).toBeLessThanOrEqual(1);
     expect(pokedexLayoutMetrics.minFontSizePx).toBeGreaterThanOrEqual(16);
 
@@ -472,7 +533,20 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(pokedexCards.getByRole('button').nth(1)).toContainText('#2');
     await expect(pokedexCards.getByRole('button').nth(1)).toContainText('Intimacy: 15/10/26');
 
-    // 6. Settings pins Plan & Billing first (non-collapsible), supports collapsing other cards, and switches language
+    // 5b. Dedicated Stats page next to Rizz AI houses moved stats + Money, New Dates, and Intimacy Frequency stats
+    await floatingDock.getByRole('button', { name: 'Stats' }).click();
+    await expect(page.getByTestId('stats-dashboard')).toBeVisible();
+    await expect(page.getByTestId('stats-world-coverage')).toContainText('2/195');
+    await expect(page.getByTestId('stats-top-nationalities')).toContainText('Italy');
+    await expect(page.getByTestId('stats-top-nationalities')).toContainText('France');
+    await expect(page.getByTestId('stats-money-total')).toHaveText('€120');
+    await expect(page.getByTestId('stats-new-dates-card')).toContainText('New Dates Momentum');
+    await expect(page.getByTestId('stats-intimacy-dates2bed')).toHaveText('50%');
+    await expect(page.getByTestId('stats-intimacy-sex')).toHaveText('50%');
+    await expect(page.getByTestId('stats-badges-card')).toContainText('Passport Stamped');
+
+    // 6. Settings pins Plan & Billing first (non-collapsible), places collapsible subtitles inside bodies,
+    //    provides an interactive top-right auth status button, and switches language
     await page.getByRole('button', { name: 'Account & Settings' }).click();
     await expect(page.getByTestId('settings-page')).toBeVisible();
     await expect(page.getByTestId('settings-page')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
@@ -482,19 +556,35 @@ test.describe('Datédex Mobile PWA E2E', () => {
       .getAttribute('data-testid');
     expect(firstSectionTestId).toBe('plan-billing-section');
 
-    // Collapse & expand Vault section via aria-expanded chevron toggle
+    // Collapse & expand Vault section: both subtitle and body hide/reveal together
     const vaultSection = page.getByTestId('settings-vault-section');
     await expect(vaultSection).toBeVisible();
     await expect(vaultSection.getByRole('heading', { name: 'Vault, Encryption & Sync' })).toBeVisible();
+    await expect(
+      vaultSection.getByTestId('settings-vault-section-body').getByTestId('settings-vault-section-subtitle'),
+    ).toBeVisible();
     await expect(vaultSection.getByRole('button', { name: 'Download .json Backup' })).toBeVisible();
     const vaultToggle = page.getByRole('button', { name: 'Toggle Vault, Encryption & Sync section' });
     await expect(vaultToggle).toHaveAttribute('aria-expanded', 'true');
     await vaultToggle.click();
     await expect(vaultToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(vaultSection.getByTestId('settings-vault-section-subtitle')).toHaveCount(0);
     await expect(vaultSection.getByRole('button', { name: 'Download .json Backup' })).toHaveCount(0);
     await vaultToggle.click();
     await expect(vaultToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(vaultSection.getByTestId('settings-vault-section-subtitle')).toBeVisible();
     await expect(vaultSection.getByRole('button', { name: 'Download .json Backup' })).toBeVisible();
+
+    // Interactive top-bar auth status button expands Account & Authentication login flow when signed out
+    const accountToggle = page.getByRole('button', { name: 'Toggle Account & Authentication section' });
+    await accountToggle.click();
+    await expect(page.getByTestId('account-auth-section-body')).toHaveCount(0);
+    await expect(page.getByTestId('account-auth-section-subtitle')).toHaveCount(0);
+    const headerAuthBtn = page.getByTestId('settings-header-auth-button');
+    await expect(headerAuthBtn).toBeVisible();
+    await headerAuthBtn.click();
+    await expect(page.getByTestId('account-auth-section-body')).toBeVisible();
+    await expect(page.getByTestId('account-auth-section-subtitle')).toBeVisible();
 
     // Switch language to Italian and confirm UI chrome translates while special terms stay untranslated
     await page.getByTestId('language-option-it').click();
@@ -506,6 +596,7 @@ test.describe('Datédex Mobile PWA E2E', () => {
     await expect(page.getByTestId('floating-dock').getByRole('button', { name: 'Mappa' })).toBeVisible();
     await expect(page.getByTestId('floating-dock').getByRole('button', { name: 'Pokédex' })).toBeVisible();
     await expect(page.getByTestId('floating-dock').getByRole('button', { name: 'Rizz AI' })).toBeVisible();
+    await expect(page.getByTestId('floating-dock').getByRole('button', { name: 'Statistiche' })).toBeVisible();
     await expect(page.getByTestId('sticky-top-chrome').getByRole('button', { name: 'Go Pro' })).toBeVisible();
 
     // Switch back to English for remaining E2E checks
@@ -681,7 +772,7 @@ test.describe('Datédex Mobile PWA E2E', () => {
     });
   });
 
-  test('supports >3s long-press on empty map to pre-fill New Connection cities and >3s long-press on an existing pin to drag and persist its new position', async ({
+  test('supports <=2s (2000ms) long-press on empty map to pre-fill New Connection cities and <=2s long-press on an existing pin to drag and persist its new position', async ({
     page,
   }) => {
     await page.goto('/');
@@ -699,17 +790,17 @@ test.describe('Datédex Mobile PWA E2E', () => {
     const holdX = Math.round(canvasBox!.x + canvasBox!.width * 0.52);
     const holdY = Math.round(canvasBox!.y + canvasBox!.height * 0.42);
 
-    // 1. Short hold (< 3s) on empty map must NOT open New Connection modal
+    // 1. Short hold (< 2s) on empty map must NOT open New Connection modal
     await page.mouse.move(holdX, holdY);
     await page.mouse.down();
     await page.waitForTimeout(900);
     await page.mouse.up();
     await expect(page.getByRole('heading', { name: 'New Connection' })).toHaveCount(0);
 
-    // 2. Long-press (> 3s) on empty map opens New Connection modal with cities pre-populated from held position
+    // 2. Long-press (2s / 2000ms) on empty map opens New Connection modal with cities pre-populated from held position
     await page.mouse.move(holdX, holdY);
     await page.mouse.down();
-    await page.waitForTimeout(3200);
+    await page.waitForTimeout(2150);
     await page.mouse.up();
 
     await expect(page.getByRole('heading', { name: 'New Connection' })).toBeVisible();
@@ -729,7 +820,7 @@ test.describe('Datédex Mobile PWA E2E', () => {
       await dismissInterstitial.click();
     }
 
-    // 3. Long-press (> 3s) on the existing pin enters reposition mode, drags to a new position, and persists across reload
+    // 3. Long-press (2s / 2000ms) on the existing pin enters reposition mode, drags to a new position, and persists across reload
     const pinLocator = mapRegion.locator('[data-pin-shape="teardrop"]').first();
     await expect(pinLocator).toBeVisible();
     const initialLat = Number(await pinLocator.getAttribute('data-lat'));
@@ -750,7 +841,7 @@ test.describe('Datédex Mobile PWA E2E', () => {
 
     await page.mouse.move(pinCenterX, pinCenterY);
     await page.mouse.down();
-    await page.waitForTimeout(3200);
+    await page.waitForTimeout(2150);
 
     // Active repositioning visual feedback & banner appear
     await expect(page.getByTestId('map-reposition-banner')).toBeVisible();

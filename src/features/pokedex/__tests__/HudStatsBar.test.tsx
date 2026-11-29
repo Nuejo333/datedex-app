@@ -77,6 +77,12 @@ describe('HudStatsBar', () => {
     expect(indicator.className).toContain('bg-red-500');
     expect(indicator.className).toContain('ring-black');
     expect(screen.getByTestId('hud-stats-grid')).toBeInTheDocument();
+    expect(screen.getByTestId('hud-dates')).toHaveTextContent('12');
+    expect(screen.getByTestId('hud-countries')).toHaveTextContent('5');
+    expect(screen.getByTestId('hud-avg-rating')).toHaveTextContent('8.8');
+    // Dates2Bed has been removed from the top main stats bar (now lives in the dedicated Stats page)
+    expect(screen.queryByTestId('hud-dates2bed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Dates2Bed')).not.toBeInTheDocument();
   });
 
   it('hides the main statistics grid when hideStats is true while keeping header controls visible', () => {

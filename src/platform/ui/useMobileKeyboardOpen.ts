@@ -11,13 +11,12 @@ import { useEffect, useRef, useState } from 'react';
 const MOBILE_VIEWPORT_MAX_WIDTH_PX = 768;
 
 /**
- * Minimum viewport height reduction (CSS px) required to infer an open soft keyboard
- * (ignores ~50–80px browser chrome / dynamic URL bar collapse).
+ * Minimum viewport height reduction (CSS px) required alongside an actively focused
+ * editable control to infer an open mobile software keyboard.
+ * Set strictly above Safari/Chrome dynamic address-bar/toolbar collapse & expansion (~50–120px)
+ * while remaining well below typical mobile software keyboards (~240–380px).
  */
-const KEYBOARD_HEIGHT_DROP_PX = 120;
-
-/** Smaller height-drop threshold when an editable text control currently holds focus. */
-const FOCUSED_KEYBOARD_HEIGHT_DROP_PX = 90;
+const KEYBOARD_HEIGHT_DROP_PX = 140;
 
 /** Input types that do NOT summon a soft text keyboard on mobile devices. */
 const NON_TEXT_INPUT_TYPES = new Set([
@@ -90,16 +89,18 @@ export function useMobileKeyboardOpen(): boolean {
     const initial = getViewportMetrics();
     baselineHeightRef.current = Math.max(initial.height, initial.windowHeight);
     lastWidthRef.current = initial.width;
+    let focusOutTimerId: ReturnType<typeof setTimeout> | null = null;
 
     const evaluate = (): void => {
       const { width, height, windowHeight } = getViewportMetrics();
+      const layoutHeight = document.documentElement?.clientHeight || windowHeight;
 
       // Reset baseline on device rotation or desktop window width resize
       if (Math.abs(width - lastWidthRef.current) > 40) {
-        baselineHeightRef.current = Math.max(height, windowHeight);
+        baselineHeightRef.current = Math.max(height, windowHeight, layoutHeight);
         lastWidthRef.current = width;
       } else {
-        const observedMax = Math.max(height, windowHeight);
+        const observedMax = Math.max(height, windowHeight, layoutHeight);
         if (observedMax > baselineHeightRef.current) {
           baselineHeightRef.current = observedMax;
         }
@@ -115,16 +116,33 @@ export function useMobileKeyboardOpen(): boolean {
         return;
       }
 
+      const editableFocused = isEditableKeyboardElement(document.activeElement);
+      // Never hide floating chrome when no editable text/search/textarea input is focused
+      // (prevents Safari/Chrome dynamic toolbar shifts during scroll or map gestures from
+      // falsely triggering keyboard-open state).
+      if (!editableFocused) {
+        setKeyboardOpen(false);
+        return;
+      }
+
       const dropFromBaseline = baselineHeightRef.current - height;
       const dropFromWindow = windowHeight - height;
-      const effectiveDrop = Math.max(dropFromBaseline, dropFromWindow);
-      const editableFocused = isEditableKeyboardElement(document.activeElement);
+      const dropFromLayout = layoutHeight - height;
+      const effectiveDrop = Math.max(dropFromBaseline, dropFromWindow, dropFromLayout);
 
-      const isOpen =
-        effectiveDrop >= KEYBOARD_HEIGHT_DROP_PX ||
-        (editableFocused && effectiveDrop >= FOCUSED_KEYBOARD_HEIGHT_DROP_PX);
+      setKeyboardOpen(effectiveDrop >= KEYBOARD_HEIGHT_DROP_PX);
+    };
 
-      setKeyboardOpen(isOpen);
+    const handleFocusOut = (): void => {
+      evaluate();
+      // Re-evaluate on the next tick once `document.activeElement` settles after blur
+      if (focusOutTimerId !== null) {
+        clearTimeout(focusOutTimerId);
+      }
+      focusOutTimerId = setTimeout(() => {
+        focusOutTimerId = null;
+        evaluate();
+      }, 0);
     };
 
     evaluate();
@@ -133,13 +151,16 @@ export function useMobileKeyboardOpen(): boolean {
     vv?.addEventListener('resize', evaluate);
     globalThis.addEventListener('resize', evaluate);
     document.addEventListener('focusin', evaluate);
-    document.addEventListener('focusout', evaluate);
+    document.addEventListener('focusout', handleFocusOut);
 
     return () => {
+      if (focusOutTimerId !== null) {
+        clearTimeout(focusOutTimerId);
+      }
       vv?.removeEventListener('resize', evaluate);
       globalThis.removeEventListener('resize', evaluate);
       document.removeEventListener('focusin', evaluate);
-      document.removeEventListener('focusout', evaluate);
+      document.removeEventListener('focusout', handleFocusOut);
     };
   }, []);
 

@@ -272,8 +272,11 @@ export function ImportView({ pins, onImportPins, onBack }: ImportViewProps): Rea
   const { t } = useTranslation();
 
   return (
-    <div data-testid="import-page" className="min-h-dvh bg-black text-white">
-      <header className="sticky top-0 z-30 border-b border-white/15 bg-black/95 px-4 py-3 backdrop-blur-md">
+    <div
+      data-testid="import-page"
+      className="flex h-dvh w-full flex-col overflow-hidden overscroll-none bg-black text-white"
+    >
+      <header className="relative z-30 shrink-0 border-b border-white/15 bg-black/95 px-4 py-3 backdrop-blur-md">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
           <button
             type="button"
@@ -291,8 +294,10 @@ export function ImportView({ pins, onImportPins, onBack }: ImportViewProps): Rea
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl px-4 py-6 pb-14">
-        <SpreadsheetPanel pins={pins} onImportPins={onImportPins} />
+      <main className="dd-scroll-rails min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto overscroll-x-none overscroll-y-contain touch-pan-y px-4 py-6 pb-14">
+        <div className="mx-auto max-w-2xl">
+          <SpreadsheetPanel pins={pins} onImportPins={onImportPins} />
+        </div>
       </main>
     </div>
   );

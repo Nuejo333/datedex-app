@@ -594,11 +594,21 @@ describe('PinEditorDialog', () => {
       );
 
       const footer = screen.getByTestId('pin-editor-footer');
+      const nameInput = screen.getByLabelText('Name *');
       expect(footer).toHaveAttribute('data-keyboard-hidden', 'false');
       expect(footer.className).toContain('flex');
 
-      // Mobile keyboard opens (visualViewport shrinks to 480px) -> footer hides to maximize scroll space
+      // Shrinking viewport WITHOUT an editable input focused must NOT hide the footer
       act(() => {
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        mockVV.height = 480;
+        for (const cb of vvListeners) cb();
+      });
+      expect(footer).toHaveAttribute('data-keyboard-hidden', 'false');
+
+      // Mobile keyboard opens (editable input focused + visualViewport shrinks to 480px) -> footer hides to maximize scroll space
+      act(() => {
+        nameInput.focus();
         mockVV.height = 480;
         for (const cb of vvListeners) cb();
       });

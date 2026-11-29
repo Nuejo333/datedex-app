@@ -160,13 +160,21 @@ describe('App onboarding gating, sign-out cleanup & full-page Settings integrati
 
     render(<App />);
 
-    // App opens on Map tab by default with 3-item floating dock, sticky sponsored banner, and no Hide HUD button
+    // App opens on Map tab by default with 4-item floating dock (Pokédex, Map, Rizz AI, Stats), sticky sponsored banner, and no Hide HUD button
     expect(await screen.findByRole('region', { name: 'Datédex Monochrome 3D Map' })).toBeInTheDocument();
     const dock = screen.getByTestId('floating-dock');
-    expect(within(dock).getAllByRole('button')).toHaveLength(3);
+    const dockButtons = within(dock).getAllByRole('button');
+    expect(dockButtons).toHaveLength(4);
+    expect(dockButtons.map((btn) => btn.textContent)).toEqual([
+      'Pokédex',
+      'Map',
+      'Rizz AI',
+      'Stats',
+    ]);
     expect(within(dock).getByRole('button', { name: 'Map' })).toHaveAttribute('aria-current', 'page');
     expect(within(dock).queryByRole('button', { name: 'Vault' })).not.toBeInTheDocument();
     expect(within(dock).queryByRole('button', { name: 'Import' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('hud-dates2bed')).not.toBeInTheDocument();
     expect(within(screen.getByTestId('sticky-top-chrome')).getByTestId('ad-banner-slot')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Hide HUD' })).not.toBeInTheDocument();
     // Floating + New Date button sits on bottom-left; single map pin shows flag + initials ("SS") with no score

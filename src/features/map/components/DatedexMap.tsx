@@ -6,7 +6,7 @@
  * proximity clustering with zoom-to-expand, Vault/Discreet masking, and strict cleanup.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MapPin, X } from 'lucide-react';
+import { MapPin, SlidersHorizontal, X } from 'lucide-react';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import { getCountryFlag, normalizeGeoText } from '../../../domain/countries/countries';
@@ -46,7 +46,7 @@ import { MapFloatingControls } from './MapFloatingControls';
 import { MapPinPreviewCard } from './MapPinPreviewCard';
 
 /**
- * Payload emitted when a user long-presses (>3s) an existing pin and drags/moves it to a new coordinate.
+ * Payload emitted when a user long-presses (2s) an existing pin and drags/moves it to a new coordinate.
  */
 export interface PinRepositionPayload {
   /** Owning `DecryptedPin.id` of the repositioned pin. */
@@ -75,7 +75,7 @@ export interface DatedexMapProps extends MapProviderProps {
   onNationalityScopeChange?: (next: MapNationalityScope) => void;
   /** Optional callback triggered from the square contact preview card's `Edit / Details` button. */
   onEditPin?: (pinId: string) => void;
-  /** Optional callback triggered when the user long-presses (>3s) and drags/moves an existing pin. */
+  /** Optional callback triggered when the user long-presses (2s) and drags/moves an existing pin. */
   onRepositionPin?: (payload: PinRepositionPayload) => void;
   /** Optional token override; defaults strictly to `import.meta.env.VITE_MAPBOX_ACCESS_TOKEN`. */
   accessToken?: string;
@@ -144,8 +144,8 @@ interface ActiveHoldSession {
   cleanup: () => void;
 }
 
-/** Minimum continuous press-and-hold duration (strictly > 3 seconds) to trigger map/pin long-press actions. */
-export const MAP_LONG_PRESS_DURATION_MS = 3001;
+/** Minimum continuous press-and-hold duration (<= 2 seconds) to trigger map/pin long-press actions. */
+export const MAP_LONG_PRESS_DURATION_MS = 2000;
 /** Maximum pointer movement (CSS pixels) allowed during a long-press before cancelling. */
 export const MAP_LONG_PRESS_MOVE_TOLERANCE_PX = 8;
 
@@ -710,6 +710,7 @@ export function DatedexMap({
     useState<MapNationalityScope>('main');
   const [previewMarkerId, setPreviewMarkerId] = useState<string | null>(null);
   const [repositioningPin, setRepositioningPin] = useState<RepositioningPinState | null>(null);
+  const [filtersVisible, setFiltersVisible] = useState(true);
   const activeCityFilter = controlledCityFilter ?? internalCityFilter;
   const updateCityFilter = onCityFilterChange ?? setInternalCityFilter;
   const activeNationalityScope = controlledNationalityScope ?? internalNationalityScope;
@@ -1001,7 +1002,7 @@ export function DatedexMap({
       const point = extractClientPoint(event);
       if (!point) return;
 
-      // When a pin is already in tap-to-place repositioning mode (user lifted after >3s hold),
+      // When a pin is already in tap-to-place repositioning mode (user lifted after 2s hold),
       // tapping empty map space places the pin directly at the tapped location
       const activeRepo = repositioningPinRef.current;
       if (activeRepo && !activeRepo.isPointerDragging) {
@@ -1118,7 +1119,7 @@ export function DatedexMap({
           longitude: active.longitude,
         });
       } else {
-        // User held >3s and lifted without dragging yet — stay in active mode for follow-up drag or tap-to-place
+        // User held 2s and lifted without dragging yet — stay in active mode for follow-up drag or tap-to-place
         const idleState: RepositioningPinState = {
           ...active,
           isPointerDragging: false,
@@ -1545,7 +1546,7 @@ export function DatedexMap({
         );
         const onClick = (event: MouseEvent): void => {
           event.stopPropagation();
-          // Suppress normal click preview immediately after a >3s long-press activates repositioning
+          // Suppress normal click preview immediately after a 2s long-press activates repositioning
           if (suppressNextPinClickRef.current === item.marker.id) {
             suppressNextPinClickRef.current = null;
             return;
@@ -2039,74 +2040,103 @@ export function DatedexMap({
         </div>
       )}
 
-      {/* Compact Monochrome City & Nationality Scope Filter Pill (zoom-safe responsive layout) */}
+      {/* Compact Monochrome City & Nationality Scope Filter Pill with Hide/Show Toggle */}
       <div
         data-testid="map-city-filter"
         className="absolute top-3 right-3 left-3 z-20 flex w-fit max-w-[calc(100%-1.5rem)] min-w-0 flex-wrap items-center gap-1.5 overflow-hidden rounded-xl border border-white/15 bg-[#111111]/90 px-2 py-1.5 shadow-xl shadow-black/60 backdrop-blur-md"
       >
-        <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-300" aria-hidden="true" />
-        <select
-          data-testid="map-city-dimension"
-          aria-label={t('cityFilter.dimensionAria')}
-          value={activeCityFilter.dimension}
-          onChange={(e) => {
-            const nextDimension = e.target.value as CityFilterDimension;
-            const nextOptions = getCityOptionsForDimension(scopedMarkers, nextDimension);
-            const normalizedCurrent = normalizeGeoText(activeCityFilter.city);
-            const keepCity =
-              nextOptions.find((option) => normalizeGeoText(option) === normalizedCurrent) ?? '';
-            updateCityFilter({ dimension: nextDimension, city: keepCity });
-          }}
-          className="min-w-0 max-w-full shrink truncate rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
+        <button
+          type="button"
+          data-testid="map-filters-toggle"
+          aria-expanded={filtersVisible}
+          aria-controls="map-filters-controls"
+          aria-label={t('map.toggleFiltersAria')}
+          onClick={() => setFiltersVisible((prev) => !prev)}
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-black/80 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white"
         >
-          <option value="all">{t('cityFilter.allCities')}</option>
-          <option value="birthCity">{t('cityFilter.bornIn')}</option>
-          <option value="livingCity">{t('cityFilter.livesIn')}</option>
-          <option value="metCity">{t('cityFilter.metIn')}</option>
-        </select>
+          <SlidersHorizontal className="h-3 w-3 text-neutral-300" aria-hidden="true" />
+          <span>{filtersVisible ? t('map.hideFilters') : t('map.showFilters')}</span>
+          {!filtersVisible && (hasActiveCityFilter || activeNationalityScope !== 'main') && (
+            <span
+              data-testid="map-filters-active-dot"
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full bg-red-500"
+            />
+          )}
+        </button>
 
-        <select
-          data-testid="map-city-value"
-          aria-label={t('cityFilter.cityAria')}
-          value={resolvedSelectedCity}
-          onChange={(e) =>
-            updateCityFilter({
-              ...activeCityFilter,
-              city: e.target.value,
-            })
-          }
-          className="min-w-0 max-w-[min(100%,140px)] shrink truncate rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
-        >
-          <option value="">{t('cityFilter.allValues')}</option>
-          {cityFilterOptions.map((cityName) => (
-            <option key={cityName} value={cityName}>
-              {cityName}
-            </option>
-          ))}
-        </select>
-
-        <select
-          data-testid="map-nationality-scope"
-          aria-label={t('map.nationalityScopeAria')}
-          value={activeNationalityScope}
-          onChange={(e) => updateNationalityScope(e.target.value as MapNationalityScope)}
-          className="min-w-0 max-w-[min(100%,170px)] shrink truncate rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
-        >
-          <option value="main">{t('map.nationalityScopeMain')}</option>
-          <option value="main_and_second">{t('map.nationalityScopeMainAndSecond')}</option>
-        </select>
-
-        {hasActiveCityFilter && (
-          <button
-            type="button"
-            data-testid="map-city-filter-clear"
-            aria-label={t('cityFilter.clearAria')}
-            onClick={() => updateCityFilter(EMPTY_CITY_FILTER)}
-            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-white/20 bg-white/10 px-2 py-1 text-[11px] font-medium text-white hover:bg-white/20"
+        {filtersVisible && (
+          <div
+            id="map-filters-controls"
+            data-testid="map-filters-controls"
+            className="flex min-w-0 flex-wrap items-center gap-1.5"
           >
-            <X className="h-3 w-3" aria-hidden="true" />
-            {t('cityFilter.clear')}
-          </button>
+            <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-300" aria-hidden="true" />
+            <select
+              data-testid="map-city-dimension"
+              aria-label={t('cityFilter.dimensionAria')}
+              value={activeCityFilter.dimension}
+              onChange={(e) => {
+                const nextDimension = e.target.value as CityFilterDimension;
+                const nextOptions = getCityOptionsForDimension(scopedMarkers, nextDimension);
+                const normalizedCurrent = normalizeGeoText(activeCityFilter.city);
+                const keepCity =
+                  nextOptions.find((option) => normalizeGeoText(option) === normalizedCurrent) ??
+                  '';
+                updateCityFilter({ dimension: nextDimension, city: keepCity });
+              }}
+              className="min-w-0 max-w-full shrink truncate rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
+            >
+              <option value="all">{t('cityFilter.allCities')}</option>
+              <option value="birthCity">{t('cityFilter.bornIn')}</option>
+              <option value="livingCity">{t('cityFilter.livesIn')}</option>
+              <option value="metCity">{t('cityFilter.metIn')}</option>
+            </select>
+
+            <select
+              data-testid="map-city-value"
+              aria-label={t('cityFilter.cityAria')}
+              value={resolvedSelectedCity}
+              onChange={(e) =>
+                updateCityFilter({
+                  ...activeCityFilter,
+                  city: e.target.value,
+                })
+              }
+              className="min-w-0 max-w-[min(100%,140px)] shrink truncate rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
+            >
+              <option value="">{t('cityFilter.allValues')}</option>
+              {cityFilterOptions.map((cityName) => (
+                <option key={cityName} value={cityName}>
+                  {cityName}
+                </option>
+              ))}
+            </select>
+
+            <select
+              data-testid="map-nationality-scope"
+              aria-label={t('map.nationalityScopeAria')}
+              value={activeNationalityScope}
+              onChange={(e) => updateNationalityScope(e.target.value as MapNationalityScope)}
+              className="min-w-0 max-w-[min(100%,170px)] shrink truncate rounded-lg border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-medium text-white focus-visible:outline-2 focus-visible:outline-white"
+            >
+              <option value="main">{t('map.nationalityScopeMain')}</option>
+              <option value="main_and_second">{t('map.nationalityScopeMainAndSecond')}</option>
+            </select>
+
+            {hasActiveCityFilter && (
+              <button
+                type="button"
+                data-testid="map-city-filter-clear"
+                aria-label={t('cityFilter.clearAria')}
+                onClick={() => updateCityFilter(EMPTY_CITY_FILTER)}
+                className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-white/20 bg-white/10 px-2 py-1 text-[11px] font-medium text-white hover:bg-white/20"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+                {t('cityFilter.clear')}
+              </button>
+            )}
+          </div>
         )}
       </div>
 

@@ -1,11 +1,10 @@
 /**
  * @module features/pokedex/HudStatsBar
- * Top HUD header displaying Dates, Countries, Avg Rating, Dates2Bed conversion ratio,
+ * Top HUD header displaying core summary stats (Dates, Countries, Avg Rating)
  * and quick one-handed Import, Vault / Discreet, and Settings controls.
  */
 import { FileSpreadsheet, Settings, Shield, ShieldOff } from 'lucide-react';
 import type { HudStats } from '../../domain/analytics/pokedexStats';
-import { formatHudDates2Bed } from '../../domain/vault/masking';
 import { useTranslation } from '../../platform/i18n/LanguageContext';
 
 /**
@@ -24,7 +23,7 @@ export interface HudStatsBarProps {
 }
 
 /**
- * Renders the top mobile-first HUD header and 4-card stats bar.
+ * Renders the top mobile-first HUD header and 3-card core stats bar.
  * @param {HudStatsBarProps} props - Calculated HUD metrics and header action handlers.
  * @returns {React.JSX.Element} HUD stats bar component.
  */
@@ -72,11 +71,10 @@ export function HudStatsBar({
               type="button"
               onClick={onToggleDiscreet}
               aria-pressed={discreetMode}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
-                discreetMode
-                  ? 'bg-white text-black ring-1 ring-white'
-                  : 'border border-white/15 bg-[#111111] text-neutral-200 hover:bg-white/10 hover:text-white'
-              }`}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${discreetMode
+                ? 'bg-white text-black ring-1 ring-white'
+                : 'border border-white/15 bg-[#111111] text-neutral-200 hover:bg-white/10 hover:text-white'
+                }`}
             >
               {discreetMode ? (
                 <Shield className="h-3.5 w-3.5" aria-hidden="true" />
@@ -93,15 +91,14 @@ export function HudStatsBar({
               title={
                 isSignedIn
                   ? t('header.settingsSignedInTitle', {
-                      email: signedInEmail ?? t('header.signedInFallback'),
-                    })
+                    email: signedInEmail ?? t('header.signedInFallback'),
+                  })
                   : t('header.settingsAria')
               }
-              className={`relative rounded-full p-1.5 transition ${
-                isSignedIn
-                  ? 'bg-white/15 text-white ring-1 ring-white/40 hover:bg-white/20'
-                  : 'border border-white/15 bg-[#111111] text-neutral-300 hover:bg-white/10 hover:text-white'
-              }`}
+              className={`relative rounded-full p-1.5 transition ${isSignedIn
+                ? 'bg-white/15 text-white ring-1 ring-white/40 hover:bg-white/20'
+                : 'border border-white/15 bg-[#111111] text-neutral-300 hover:bg-white/10 hover:text-white'
+                }`}
             >
               <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               {isSignedIn && (
@@ -116,7 +113,7 @@ export function HudStatsBar({
         </div>
 
         {!hideStats && (
-          <div data-testid="hud-stats-grid" className="grid grid-cols-4 gap-2 text-center">
+          <div data-testid="hud-stats-grid" className="grid grid-cols-3 gap-2 text-center">
             <div className="rounded-xl border border-white/15 bg-[#080808] px-2 py-1.5">
               <div className="text-sm font-bold text-white" data-testid="hud-dates">
                 {stats.totalDates}
@@ -141,15 +138,6 @@ export function HudStatsBar({
               </div>
               <div className="text-[10px] font-medium tracking-wide text-neutral-400 uppercase">
                 {t('hud.avgRating')}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/15 bg-[#080808] px-2 py-1.5">
-              <div className="text-sm font-bold text-red-400" data-testid="hud-dates2bed">
-                {formatHudDates2Bed(stats.dates2BedPercent, discreetMode)}
-              </div>
-              <div className="text-[10px] font-medium tracking-wide text-neutral-400 uppercase">
-                {t('hud.dates2Bed')}
               </div>
             </div>
           </div>

@@ -1,17 +1,13 @@
 /**
  * @module features/pokedex/PokedexDashboard
- * Full Pokédex & Analytics view featuring chronologically ordered mini cards
- * (with sequential `#N` badge, Encounter Date, and Intimacy Date), world coverage meter,
- * top nationalities leaderboard, rating distribution, milestone badges, and city filters
- * (`All Cities`, `Born in`, `Lives in`, `Met in`).
+ * Searchable, chronologically ordered Pokédex card feed featuring sequential `#N` badges,
+ * Encounter & Intimacy dates, official 0–10 ratings, and synchronized city filters
+ * (`All Cities`, `Born in`, `Lives in`, `Met in`). Global journey analytics live in `StatsDashboard`.
  */
 import { useMemo, useState } from 'react';
-import { Award, Calendar, Flame, Globe, Lock, MapPin, Search, X } from 'lucide-react';
+import { Calendar, Flame, Lock, MapPin, Search, X } from 'lucide-react';
 import { assignChronologicalNumbers } from '../../domain/analytics/chronology';
 import {
-  computeBadges,
-  computeTopNationalities,
-  computeWorldCoverage,
   filterPins,
   getPinTenScaleScore,
   type PokedexFilter,
@@ -46,29 +42,6 @@ const STATUS_TRANSLATION_KEY: Record<RelationshipStatus, TranslationKey> = {
   standby_ghosting: 'status.standby_ghosting',
   friends: 'status.friends',
   archived: 'status.archived',
-};
-
-const BADGE_TRANSLATION_KEYS: Record<string, { title: TranslationKey; desc: TranslationKey }> = {
-  'first-stamp': {
-    title: 'pokedex.badge.first-stamp.title',
-    desc: 'pokedex.badge.first-stamp.desc',
-  },
-  polyglot: {
-    title: 'pokedex.badge.polyglot.title',
-    desc: 'pokedex.badge.polyglot.desc',
-  },
-  jetsetter: {
-    title: 'pokedex.badge.jetsetter.title',
-    desc: 'pokedex.badge.jetsetter.desc',
-  },
-  chemistry: {
-    title: 'pokedex.badge.chemistry.title',
-    desc: 'pokedex.badge.chemistry.desc',
-  },
-  'irl-charm': {
-    title: 'pokedex.badge.irl-charm.title',
-    desc: 'pokedex.badge.irl-charm.desc',
-  },
 };
 
 /**
@@ -114,10 +87,6 @@ export function PokedexDashboard({
   // Always compute canonical chronological #1..#N profile numbers deterministically
   const numberedPins = useMemo(() => assignChronologicalNumbers(pins), [pins]);
 
-  const coverage = useMemo(() => computeWorldCoverage(numberedPins), [numberedPins]);
-  const topNationalities = useMemo(() => computeTopNationalities(numberedPins, 5), [numberedPins]);
-  const badges = useMemo(() => computeBadges(numberedPins), [numberedPins]);
-
   const cityOptions = useMemo(
     () => getCityOptionsForDimension(numberedPins, activeCityFilter.dimension),
     [numberedPins, activeCityFilter.dimension],
@@ -145,87 +114,8 @@ export function PokedexDashboard({
   return (
     <div
       data-testid="pokedex-dashboard"
-      className="w-full max-w-full space-y-5 overflow-x-hidden overscroll-x-none touch-pan-y"
+      className="w-full max-w-full space-y-4 overflow-x-hidden overscroll-x-none touch-pan-y"
     >
-      {/* World Coverage + Top Nationalities */}
-      <section className="grid min-w-0 gap-3 sm:grid-cols-2">
-        <div className="min-w-0 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2 className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-neutral-200 uppercase">
-              <Globe className="h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
-              <span className="truncate">{t('pokedex.worldCoverage')}</span>
-            </h2>
-            <span className="shrink-0 text-sm font-bold text-red-400">
-              {coverage.unlockedCount}/{coverage.totalCountries} ({coverage.percentage}%)
-            </span>
-          </div>
-          <progress
-            max={coverage.totalCountries}
-            value={coverage.unlockedCount}
-            aria-label={t('pokedex.worldCoverageAria')}
-            className="dd-progress h-2.5 w-full overflow-hidden rounded-full"
-          />
-          <p className="mt-2 text-[11px] text-neutral-400">
-            {coverage.unlockedCount === 0
-              ? t('pokedex.coverageEmpty')
-              : coverage.unlockedCount === 1
-                ? t('pokedex.coverageStampedSingle', { count: coverage.unlockedCount })
-                : t('pokedex.coverageStampedPlural', { count: coverage.unlockedCount })}
-          </p>
-        </div>
-
-        <div className="min-w-0 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4">
-          <h2 className="mb-2.5 text-xs font-semibold text-neutral-200 uppercase">
-            {t('pokedex.topNationalities')}
-          </h2>
-          {topNationalities.length === 0 ? (
-            <p className="text-xs text-neutral-400">{t('pokedex.noEntriesYet')}</p>
-          ) : (
-            <ul className="space-y-1.5">
-              {topNationalities.map((nat) => (
-                <li key={nat.code} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate text-neutral-200">
-                    {nat.flag} {nat.name}
-                  </span>
-                  <span className="shrink-0 font-mono text-neutral-400">
-                    {nat.count} • {nat.avgRating.toFixed(1)} / 10
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </section>
-
-      {/* Achievement Badges (0–10 is the sole official rating scale; 1–5 star distribution removed) */}
-      <section className="min-w-0 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4">
-        <h2 className="mb-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-200 uppercase">
-          <Award className="h-3.5 w-3.5 text-red-500" aria-hidden="true" />
-          {t('pokedex.achievementBadges')}
-        </h2>
-        <div className="flex flex-wrap gap-1.5">
-          {badges.map((badge) => {
-            const badgeKeys = BADGE_TRANSLATION_KEYS[badge.id];
-            const badgeTitle = badgeKeys ? t(badgeKeys.title) : badge.title;
-            const badgeDesc = badgeKeys ? t(badgeKeys.desc) : badge.description;
-            return (
-              <span
-                key={badge.id}
-                title={badgeDesc}
-                className={`max-w-full rounded-lg border px-2.5 py-1 text-[11px] font-medium break-words ${
-                  badge.unlocked
-                    ? 'border-red-500/50 bg-red-600/20 text-white'
-                    : 'border-white/15 bg-[#111111] text-neutral-400'
-                }`}
-              >
-                {badge.unlocked ? '✓ ' : ''}
-                {badgeTitle} ({badge.progressText})
-              </span>
-            );
-          })}
-        </div>
-      </section>
-
       {/* Search & Filters (including synchronized Birth / Living / Met City filters) */}
       <section className="min-w-0 space-y-2.5 overflow-x-hidden rounded-2xl border border-white/15 bg-[#080808] p-4">
         <div className="relative">

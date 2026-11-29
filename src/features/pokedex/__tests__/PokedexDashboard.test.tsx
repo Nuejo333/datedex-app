@@ -93,7 +93,10 @@ describe('PokedexDashboard', () => {
     expect(screen.getByTestId('pokedex-card-dates-pin-newer')).toHaveTextContent('First Date: 02/10/26');
     expect(screen.getByTestId('pokedex-card-dates-pin-newer')).toHaveTextContent('Intimacy: 05/10/26');
 
-    // 1–5 star Rating Distribution widget is completely removed; 0–10 is the sole official scale
+    // All global stats panels moved to the dedicated Stats page; Pokédex focuses on filters & cards
+    expect(screen.queryByRole('heading', { name: /World Coverage/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Top Nationalities/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Achievement Badges/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /Rating Distribution/i })).not.toBeInTheDocument();
     expect(screen.queryByText('5★')).not.toBeInTheDocument();
     expect(buttons[0]).toHaveTextContent('/ 10');

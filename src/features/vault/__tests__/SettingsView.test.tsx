@@ -210,43 +210,97 @@ describe('SettingsView', () => {
     const billingSection = screen.getByTestId('plan-billing-section');
     expect(within(billingSection).queryByRole('button', { name: /Toggle/i })).not.toBeInTheDocument();
 
-    // Every remaining section has an aria-expanded toggle controlling its body independently
+    // Every remaining section has an aria-expanded toggle controlling both its subtitle and body independently
     const collapsibleCases = [
       {
         toggleName: 'Toggle Language section',
         bodyTestId: 'language-section-body',
+        subtitleTestId: 'language-section-subtitle',
       },
       {
         toggleName: 'Toggle Account & Authentication section',
         bodyTestId: 'account-auth-section-body',
+        subtitleTestId: 'account-auth-section-subtitle',
       },
       {
         toggleName: 'Toggle Connected Accounts section',
         bodyTestId: 'connected-accounts-section-body',
+        subtitleTestId: 'connected-accounts-section-subtitle',
       },
       {
         toggleName: 'Toggle Privacy & Preferences section',
         bodyTestId: 'privacy-preferences-section-body',
+        subtitleTestId: 'privacy-preferences-section-subtitle',
       },
       {
         toggleName: 'Toggle Vault, Encryption & Sync section',
         bodyTestId: 'settings-vault-section-body',
+        subtitleTestId: 'settings-vault-section-subtitle',
       },
     ];
 
     for (const item of collapsibleCases) {
       const toggleBtn = screen.getByRole('button', { name: item.toggleName });
       expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
-      expect(screen.getByTestId(item.bodyTestId)).toBeInTheDocument();
+      const body = screen.getByTestId(item.bodyTestId);
+      expect(body).toBeInTheDocument();
+      // Subtitle lives strictly inside the collapsible panel body
+      expect(within(body).getByTestId(item.subtitleTestId)).toBeInTheDocument();
 
       await user.click(toggleBtn);
       expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
       expect(screen.queryByTestId(item.bodyTestId)).not.toBeInTheDocument();
+      expect(screen.queryByTestId(item.subtitleTestId)).not.toBeInTheDocument();
 
       await user.click(toggleBtn);
       expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
-      expect(screen.getByTestId(item.bodyTestId)).toBeInTheDocument();
+      const reopenedBody = screen.getByTestId(item.bodyTestId);
+      expect(within(reopenedBody).getByTestId(item.subtitleTestId)).toBeInTheDocument();
     }
+  });
+
+  it('makes the top-bar Connesso / Signed In status button interactive for sign-out and sign-in', async () => {
+    const user = userEvent.setup();
+    const onSignOut = vi.fn().mockResolvedValue(undefined);
+
+    const { unmount } = render(
+      <LanguageProvider initialLocale="it">
+        <SettingsView
+          {...buildProps({
+            signedInEmail: 'founder@date-dex.com',
+            onSignOut,
+          })}
+        />
+      </LanguageProvider>,
+    );
+
+    const headerAuthBtn = screen.getByTestId('settings-header-auth-button');
+    expect(headerAuthBtn).toHaveTextContent('Connesso');
+    await user.click(headerAuthBtn);
+    await waitFor(() => {
+      expect(onSignOut).toHaveBeenCalledTimes(1);
+    });
+
+    unmount();
+
+    // When signed out, clicking the header status button expands Account & Authentication for login
+    render(
+      <LanguageProvider initialLocale="en">
+        <SettingsView {...buildProps({ signedInEmail: null })} />
+      </LanguageProvider>,
+    );
+
+    const accountToggle = screen.getByRole('button', {
+      name: 'Toggle Account & Authentication section',
+    });
+    await user.click(accountToggle);
+    expect(screen.queryByTestId('account-auth-section-body')).not.toBeInTheDocument();
+
+    const signedOutHeaderBtn = screen.getByTestId('settings-header-auth-button');
+    expect(signedOutHeaderBtn).toHaveTextContent('Signed Out');
+    await user.click(signedOutHeaderBtn);
+    expect(screen.getByTestId('account-auth-section-body')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeInTheDocument();
   });
 
   it('switches UI language from the Language section while preserving brand terms', async () => {

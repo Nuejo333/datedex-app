@@ -29,9 +29,10 @@ export function computeVisualViewportBottomOffset(
   }
   const offsetTop = Number.isFinite(visualViewport.offsetTop) ? visualViewport.offsetTop : 0;
   const rawBottomGap = innerHeight - (visualViewport.height + offsetTop);
-  // Ignore tiny sub-pixel rounding jitter (< 1px) and clamp to sensible non-keyboard viewport gap
+  // Ignore tiny sub-pixel rounding jitter (< 1px) and clamp to a safe ceiling (<= 140px)
+  // so transient Safari rubber-band overscroll or toolbar transitions never push the dock off-screen
   if (rawBottomGap <= 1) return 0;
-  return Math.round(rawBottomGap);
+  return Math.min(140, Math.round(rawBottomGap));
 }
 
 /**
